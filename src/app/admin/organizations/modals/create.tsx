@@ -143,7 +143,7 @@ export const CreateOrganizationModal = ({ handleDialogContextSwitch, componentPr
                                         className="w-full h-10 rounded-[5px] border border-[#ADABAB]"
                                     />
                                     <span className="text-sm text-muted-foreground whitespace-nowrap">
-                                        .acensure.com
+                                        .acensure360.com
                                     </span>
                                 </div>
                                 {fieldState.error?.message && (
