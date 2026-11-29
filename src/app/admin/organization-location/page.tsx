@@ -60,7 +60,7 @@ const OrganizationLocationPage = () => {
     url: "organization-location",
     params: {
       page: filter.page,
-      pageSize: filter.pageSize,
+      per_page: filter.pageSize,
       term: filter.term,
     },
     queryOptions: {
@@ -263,13 +263,13 @@ const OrganizationLocationPage = () => {
             showPagination: true,
             setPageSize: (pageSize) =>
               optionsDispatcher({
-                payload: { pageSize },
+                payload: { pageSize, page: 1 },
                 type: "pageSize",
               }),
             pageSize:
               (data as any)?.data?.pagination?.per_page ??
               (data as any)?.pagination?.per_page ??
-              10,
+              filter.pageSize,
             page:
               (data as any)?.data?.pagination?.current_page ??
               (data as any)?.pagination?.current_page ??

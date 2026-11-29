@@ -28,6 +28,7 @@ import { useNavigate } from "react-router-dom"
 
 import {
   extractOrgLocationsFromResponse,
+  extractPaginationFromResponse,
   getOrgLocationId,
 } from "../organization-roles/role-utils"
 
@@ -63,13 +64,16 @@ const OrganizationMembersPage = () => {
     url: "organization-location",
     params: {
       page: filter.page,
-      pageSize: filter.pageSize,
+      per_page: filter.pageSize,
       term: filter.term,
     },
     queryOptions: {
       enabled: !skipOrgPicker,
     },
   })
+
+  // API returns pagination at the top level (or nested under data on some shapes)
+  const pagination = extractPaginationFromResponse(data)
 
   const ActionsHandlerMapping: SingleActionsHandler<any>[] = [
     {
@@ -131,16 +135,16 @@ const OrganizationMembersPage = () => {
             ],
             OtherTools: SearchTools,
             data: tableData,
-            pageCount:data?.data?.pagination?.last_page ?? 1,
+            pageCount: pagination?.last_page ?? 1,
             title: "Organizations",
             showPagination: true,
             setPageSize: (pageSize) =>
               optionsDispatcher({
-                payload: { pageSize },
+                payload: { pageSize, page: 1 },
                 type: "pageSize",
               }),
-            pageSize:data?.data?.pagination?.per_page ?? filter?.pageSize,
-            page:data?.data?.pagination?.current_page ?? filter?.page,
+            pageSize: pagination?.per_page ?? filter?.pageSize,
+            page: pagination?.current_page ?? filter?.page,
             isLoading,
             isError,
           }}
