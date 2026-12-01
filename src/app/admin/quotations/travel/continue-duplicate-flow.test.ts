@@ -169,4 +169,38 @@ describe('continueAdminTravelDuplicateFlow', () => {
         expect(result.route).toBe(EROUTES.TRAVEL_QUOTATION_RESULTS)
         expect(result.startAt).toBe('kyc')
     })
+
+    it('posts overridden trip countries and dates when starting at rates', async () => {
+        vi.mocked(apiClient.post).mockResolvedValue({
+            data: { data: { id: 44, customer_type: 'guest', is_guest: true } },
+        })
+
+        const overridden = payload('rates')
+        overridden.start_quote = {
+            ...overridden.start_quote,
+            country_of_departure: 10,
+            country_of_arrival: 20,
+            date_of_departure: '2099-08-01',
+            date_of_return: '2099-08-12',
+        }
+
+        const result = await continueAdminTravelDuplicateFlow(overridden)
+
+        expect(apiClient.post).toHaveBeenCalledWith(
+            'quotation/travel',
+            expect.objectContaining({
+                country_of_departure: 10,
+                country_of_arrival: 20,
+                date_of_departure: '2099-08-01',
+                date_of_return: '2099-08-12',
+                country_id: 10,
+                quote_duplicate: 15,
+            })
+        )
+        expect(result).toEqual({
+            route: EROUTES.TRAVEL_QUOTATION_RESULTS,
+            startAt: 'rates',
+            quoteSessionId: 44,
+        })
+    })
 })

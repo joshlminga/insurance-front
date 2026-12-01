@@ -10,7 +10,6 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Label } from '@/components/ui/label'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
 import { ActionColumn } from '@/dev/columns'
 import { TravelQuoteFetchColumns } from '@/dev/columns/admin/quotations/travel-quote-fetch'
@@ -34,11 +33,17 @@ import { EROUTES } from '@/utils/enums'
 import { extractErrorMessage } from '@/utils/helpers'
 import { ShowToast } from '@/utils/utils'
 import { Ban, Copy, Eye, Play } from 'lucide-react'
-import { useMemo, useReducer, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { UseAuth } from '@/stores/auth-store'
 import { persistAdminTravelResumeFromDetail } from '../admin-travel-session'
 import { continueAdminTravelDuplicateFlow } from '../continue-duplicate-flow'
+import { TravelDuplicateDialog } from '../travel-duplicate-dialog'
+import {
+  type TravelDuplicateTripFields,
+  applyTravelDuplicateTripOverrides,
+  travelDuplicateTripFromDetail,
+} from '../travel-duplicate-trip'
 import { TravelQuoteFetchDetailDialog } from './detail-dialog'
 
 type FetchFilters = TPaginationFilters & TFilterOptions
@@ -60,6 +65,11 @@ export const AdminTravelQuotationFetchPage = () => {
 
   const [duplicateRow, setDuplicateRow] = useState<TravelQuoteFetchListRow | null>(null)
   const [startAt, setStartAt] = useState<TravelQuoteDuplicateStartAt>('quote')
+  const [tripPrefill, setTripPrefill] = useState<TravelDuplicateTripFields | null>(null)
+  const [loadingTrip, setLoadingTrip] = useState(false)
+  // Trip + stage confirmed in the dialog — applied after the duplicate API returns.
+  const pendingTripRef = useRef<TravelDuplicateTripFields | null>(null)
+  const pendingStartAtRef = useRef<TravelQuoteDuplicateStartAt>('quote')
   // Row selected for cancel confirmation (null when the dialog is closed)
   const [cancelRow, setCancelRow] = useState<TravelQuoteFetchListRow | null>(null)
   const [cancellationReason, setCancellationReason] = useState('')
@@ -86,6 +96,50 @@ export const AdminTravelQuotationFetchPage = () => {
     queryOptions: { enabled: true },
   })
 
+  // List rows only have country names — load ids (+ dates) for the trip editors.
+  useEffect(() => {
+    if (!duplicateRow) {
+      setTripPrefill(null)
+      setLoadingTrip(false)
+      return
+    }
+
+    let cancelled = false
+    setLoadingTrip(true)
+    setTripPrefill(null)
+
+    void apiClient
+      .get<SubmitResponse>(`quotation/travel/fetch/${duplicateRow.id}`)
+      .then((response) => {
+        if (cancelled) {
+          return
+        }
+        const detail = response.data?.data as TravelQuoteFetchDetail
+        setTripPrefill(travelDuplicateTripFromDetail(detail))
+      })
+      .catch((error) => {
+        if (cancelled) {
+          return
+        }
+        ShowToast.error(extractErrorMessage(error) || 'Failed to load trip details')
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingTrip(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [duplicateRow])
+
+  const closeDuplicateDialog = () => {
+    setDuplicateRow(null)
+    setTripPrefill(null)
+    pendingTripRef.current = null
+  }
+
   const duplicateMutation = UseApiMutation<
     SubmitResponse,
     { sessionId: number; start_at: TravelQuoteDuplicateStartAt }
@@ -99,9 +153,33 @@ export const AdminTravelQuotationFetchPage = () => {
           ShowToast.error('Duplicate payload was empty')
           return
         }
+
+        const editedTrip = pendingTripRef.current
+        const chosenStartAt = pendingStartAtRef.current
+        if (!editedTrip) {
+          ShowToast.error('Trip details are missing')
+          return
+        }
+
         try {
-          const result = await continueAdminTravelDuplicateFlow(payload, user)
-          setDuplicateRow(null)
+          const { payload: nextPayload, startAt: resolvedStartAt, tripChanged } =
+            applyTravelDuplicateTripOverrides(
+              { ...payload, start_at: chosenStartAt },
+              editedTrip
+            )
+
+          if (
+            tripChanged &&
+            (chosenStartAt === 'kyc' || chosenStartAt === 'payment') &&
+            resolvedStartAt === 'rates'
+          ) {
+            ShowToast.info(
+              'Trip countries or dates changed — continuing from Rates so premiums recalculate'
+            )
+          }
+
+          const result = await continueAdminTravelDuplicateFlow(nextPayload, user)
+          closeDuplicateDialog()
           ShowToast.success(
             result.startAt === 'quote'
               ? 'Duplicate payload ready - review and start a new quote'
@@ -166,6 +244,31 @@ export const AdminTravelQuotationFetchPage = () => {
     }
   }
 
+  const openDuplicate = (row: TravelQuoteFetchListRow) => {
+    // Default to the stage the source actually reached. Quote is the fallback.
+    setStartAt(
+      row.last_ended_stage === 'rates' ||
+        row.last_ended_stage === 'kyc' ||
+        row.last_ended_stage === 'payment'
+        ? row.last_ended_stage
+        : 'quote'
+    )
+    pendingTripRef.current = null
+    setDuplicateRow(row)
+  }
+
+  const confirmDuplicate = (trip: TravelDuplicateTripFields) => {
+    if (!duplicateRow) {
+      return
+    }
+    pendingTripRef.current = trip
+    pendingStartAtRef.current = startAt
+    duplicateMutation.mutate({
+      sessionId: duplicateRow.id,
+      start_at: startAt,
+    })
+  }
+
   const ActionsHandlerMapping: SingleActionsHandler<TravelQuoteFetchListRow>[] = [
     {
       label: 'View',
@@ -186,15 +289,7 @@ export const AdminTravelQuotationFetchPage = () => {
       label: 'Duplicate',
       icon: Copy,
       onSelect: (row) => {
-        // Default to the stage the source actually reached. Quote is the fallback.
-        setStartAt(
-          row.last_ended_stage === 'rates' ||
-            row.last_ended_stage === 'kyc' ||
-            row.last_ended_stage === 'payment'
-            ? row.last_ended_stage
-            : 'quote'
-        )
-        setDuplicateRow(row)
+        openDuplicate(row)
       },
     },
     {
@@ -255,55 +350,20 @@ export const AdminTravelQuotationFetchPage = () => {
         )}
       </CustomDialogComponent>
 
-      <AlertDialog
-        open={Boolean(duplicateRow)}
+      <TravelDuplicateDialog
+        row={duplicateRow}
+        tripPrefill={tripPrefill}
+        startAt={startAt}
+        onStartAtChange={setStartAt}
+        loadingTrip={loadingTrip}
+        submitting={duplicateMutation.isPending}
         onOpenChange={(open) => {
-          if (!open) setDuplicateRow(null)
+          if (!open) {
+            closeDuplicateDialog()
+          }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Duplicate quotation</AlertDialogTitle>
-            <AlertDialogDescription>
-              Choose where the new quote should start. We will prefill the travel quotation
-              form with trip and customer details from {duplicateRow?.quote_code ?? 'this quote'}.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <RadioGroup
-            value={startAt}
-            onValueChange={(value) => setStartAt(value as TravelQuoteDuplicateStartAt)}
-            className="gap-3 py-2"
-          >
-            {(
-              [
-                ['quote', 'Quote intake only'],
-                ['rates', 'Rates / cover selection'],
-                ['kyc', 'KYC (includes rates)'],
-                ['payment', 'Payment (includes KYC)'],
-              ] as const
-            ).map(([value, label]) => (
-              <div key={value} className="flex items-center gap-2">
-                <RadioGroupItem value={value} id={`travel-dup-${value}`} />
-                <Label htmlFor={`travel-dup-${value}`}>{label}</Label>
-              </div>
-            ))}
-          </RadioGroup>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (!duplicateRow) return
-                duplicateMutation.mutate({
-                  sessionId: duplicateRow.id,
-                  start_at: startAt,
-                })
-              }}
-            >
-              Continue
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onConfirm={confirmDuplicate}
+      />
 
       {/* Confirm cancel — only opened for rows where can_cancel is true */}
       <AlertDialog
