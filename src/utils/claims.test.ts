@@ -6,14 +6,19 @@ import {
   displayTatBadge,
   earliestClaimNotificationDate,
   formatClaimDisplayDate,
+  coverClaimBlockedMessage,
+  lossDateBounds,
+  normalizeClaimDetail,
   normalizeClaimRow,
   normalizePolicy,
   normalizePolicyHit,
   normalizeRegistration,
+  normalizeRequirements,
   readCreatedClaim,
   readGateBanners,
   resolveTatBadge,
   todayInNairobi,
+  yesterdayInNairobi,
 } from '@/utils/claims'
 
 describe('normalizeRegistration', () => {
@@ -73,6 +78,74 @@ describe('displayTatBadge', () => {
 describe('todayInNairobi', () => {
   it('uses the Nairobi calendar date', () => {
     expect(todayInNairobi(new Date('2026-10-02T22:00:00Z'))).toBe('2026-10-03')
+  })
+})
+
+describe('yesterdayInNairobi', () => {
+  it('is one calendar day before today in Nairobi', () => {
+    expect(yesterdayInNairobi(new Date('2026-10-02T22:00:00Z'))).toBe('2026-10-02')
+  })
+})
+
+describe('lossDateBounds', () => {
+  it('intersects yesterday–today with the cover period', () => {
+    expect(
+      lossDateBounds({
+        issuedDate: '2026-01-01',
+        expiryDate: '2026-12-31',
+        today: '2026-10-03',
+      }),
+    ).toEqual({ min: '2026-10-02', max: '2026-10-03' })
+  })
+
+  it('tightens when cover starts inside the lookback window', () => {
+    expect(
+      lossDateBounds({
+        issuedDate: '2026-10-03',
+        expiryDate: '2026-12-31',
+        today: '2026-10-03',
+      }),
+    ).toEqual({ min: '2026-10-03', max: '2026-10-03' })
+  })
+
+  it('returns null when cover does not overlap yesterday or today', () => {
+    expect(
+      lossDateBounds({
+        issuedDate: '2026-01-01',
+        expiryDate: '2026-10-01',
+        today: '2026-10-03',
+      }),
+    ).toBeNull()
+
+    expect(
+      lossDateBounds({
+        issuedDate: '2026-10-04',
+        expiryDate: '2026-12-31',
+        today: '2026-10-03',
+      }),
+    ).toBeNull()
+  })
+})
+
+describe('coverClaimBlockedMessage', () => {
+  it('names the future cover start date', () => {
+    expect(
+      coverClaimBlockedMessage({
+        issuedDate: '2027-04-20',
+        expiryDate: '2028-04-19',
+        today: '2026-10-03',
+      }),
+    ).toBe('Cover is not active until 20/April/2027, claim cannot be registered')
+  })
+
+  it('falls back when the cover has already ended', () => {
+    expect(
+      coverClaimBlockedMessage({
+        issuedDate: '2026-01-01',
+        expiryDate: '2026-10-01',
+        today: '2026-10-03',
+      }),
+    ).toBe('This cover is not in force for yesterday or today, so a claim cannot be registered')
   })
 })
 
@@ -143,6 +216,37 @@ describe('normalizePolicyHit', () => {
     expect(hit?.registration).toBe('KDD123A')
     expect(hit?.vehicles[0]?.id).toBe('9')
   })
+
+  it('reads can_register, status_label, and reason for the card and each vehicle', () => {
+    const hit = normalizePolicyHit({
+      certificate_id: 30,
+      can_register: false,
+      status_label: 'Overlaps',
+      reason: 'Not selectable: overlaps cover ending 30/December/2026',
+      vehicles: [
+        {
+          vehicle_id: 9,
+          certificate_id: 30,
+          registration_number: 'KBZ555Q',
+          can_register: false,
+          reason: 'Not selectable: overlaps cover ending 30/December/2026',
+        },
+      ],
+    })
+
+    expect(hit?.canRegister).toBe(false)
+    expect(hit?.statusLabel).toBe('Overlaps')
+    expect(hit?.reason).toBe('Not selectable: overlaps cover ending 30/December/2026')
+    expect(hit?.vehicles[0]?.canRegister).toBe(false)
+    expect(hit?.vehicles[0]?.reason).toBe('Not selectable: overlaps cover ending 30/December/2026')
+  })
+
+  it('treats a missing can_register as not claimable', () => {
+    const hit = normalizePolicyHit({ certificate_id: 31, vehicles: [] })
+
+    expect(hit?.canRegister).toBe(false)
+    expect(hit?.statusLabel).toBeNull()
+  })
 })
 
 describe('normalizePolicy', () => {
@@ -181,6 +285,15 @@ describe('normalizePolicy', () => {
             state: 'pending',
             missing_message: 'Not found on policy — please upload',
           },
+          {
+            key: 'requirement_3',
+            label: 'Claim form',
+            is_mandatory: true,
+            state: 'pending',
+            download_url: 'https://files.test/cover-id.pdf',
+            template_url: 'https://files.test/blank-form.pdf',
+            example_url: 'https://files.test/sample-form.pdf',
+          },
         ],
       },
     })
@@ -194,6 +307,80 @@ describe('normalizePolicy', () => {
     expect(policy?.banners.find((banner) => banner.key === 'premium')?.status).toBe('fail')
     expect(policy?.documents[0]?.key).toBe('identity_card')
     expect(policy?.documents[0]?.found).toBe(false)
+    expect(policy?.documents[1]?.downloadUrl).toBe('https://files.test/cover-id.pdf')
+    expect(policy?.documents[1]?.templateUrl).toBe('https://files.test/blank-form.pdf')
+    expect(policy?.documents[1]?.exampleUrl).toBe('https://files.test/sample-form.pdf')
+  })
+})
+
+describe('normalizeRequirements', () => {
+  it('keeps insurer id and template/sample URLs', () => {
+    const rows = normalizeRequirements({
+      data: [
+        {
+          id: 7,
+          label: 'Claim form',
+          description: 'Fill and upload',
+          is_mandatory: true,
+          allows_multiple: false,
+          applicable_claim_type_ids: [1],
+          insurer_organization_id: 44,
+          template_url: 'https://files.test/template.pdf',
+          example_url: 'https://files.test/example.pdf',
+        },
+      ],
+    })
+
+    expect(rows).toEqual([
+      {
+        id: '7',
+        label: 'Claim form',
+        description: 'Fill and upload',
+        mandatory: true,
+        allowsMultiple: false,
+        claimTypeIds: ['1'],
+        insurerOrganizationId: '44',
+        templateUrl: 'https://files.test/template.pdf',
+        exampleUrl: 'https://files.test/example.pdf',
+      },
+    ])
+  })
+})
+
+describe('normalizeClaimDetail documents', () => {
+  it('keeps template and sample URLs separate from the uploaded file download', () => {
+    const detail = normalizeClaimDetail({
+      data: {
+        uuid: 'claim-1',
+        claim_number: 'CLM-1',
+        status: 'document_pending',
+        status_label: 'Document Pending',
+        documents: [
+          {
+            id: 9,
+            label: 'Claim form',
+            state: 'pending',
+            is_mandatory: true,
+            template_url: 'https://files.test/template.pdf',
+            example_url: 'https://files.test/example.pdf',
+            files: [
+              {
+                is_current: true,
+                download_url: 'https://files.test/uploaded.pdf',
+                original_name: 'uploaded.pdf',
+              },
+            ],
+          },
+        ],
+      },
+    })
+
+    expect(detail?.documents[0]).toMatchObject({
+      downloadUrl: 'https://files.test/uploaded.pdf',
+      templateUrl: 'https://files.test/template.pdf',
+      exampleUrl: 'https://files.test/example.pdf',
+      fileName: 'uploaded.pdf',
+    })
   })
 })
 

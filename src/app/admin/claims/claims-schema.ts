@@ -3,7 +3,9 @@ import {
   CLAIM_NOTE_WORD_LIMIT,
   CLAIM_NOTIFICATION_GAP_DAYS,
   countWords,
+  coverClaimBlockedMessage,
   earliestClaimNotificationDate,
+  lossDateBounds,
   todayInNairobi,
 } from '@/utils/claims'
 
@@ -35,8 +37,10 @@ export function makeClaimRegisterSchema(bounds: {
     claimed_amount: z
       .string()
       .trim()
-      .min(1, 'Enter the claimed amount')
-      .refine((value) => Number(value.replace(/,/g, '')) > 0, 'Amount must be greater than 0'),
+      .refine(
+        (value) => value === '' || Number(value.replace(/,/g, '')) >= 0,
+        'Amount must be 0 or greater',
+      ),
     loss_date: z.string().min(1, 'Enter the date of loss'),
     notified_to_organization_date: z.string().min(1, 'Enter the date notified to the organization'),
     notified_to_insurer_date: z.string().min(1, 'Enter the date notified to the insurer'),
@@ -56,29 +60,26 @@ export function makeClaimRegisterSchema(bounds: {
       ? '1 day'
       : `${CLAIM_NOTIFICATION_GAP_DAYS} days`
     const earliest = earliestClaimNotificationDate(loss, today)
+    const window = lossDateBounds({
+      issuedDate: bounds.issuedDate,
+      expiryDate: bounds.expiryDate,
+      today,
+    })
 
-    // Loss may be in the past, but not in the future.
-    if (loss && loss > today) {
+    if (!window) {
       ctx.addIssue({
         code: 'custom',
-        message: 'Date of loss cannot be in the future',
+        message: coverClaimBlockedMessage({
+          issuedDate: bounds.issuedDate,
+          expiryDate: bounds.expiryDate,
+          today,
+        }),
         path: ['loss_date'],
       })
-    }
-
-    const issued = bounds.issuedDate?.slice(0, 10)
-    const expiry = bounds.expiryDate?.slice(0, 10)
-    if (loss && issued && loss < issued) {
+    } else if (loss && (loss < window.min || loss > window.max)) {
       ctx.addIssue({
         code: 'custom',
-        message: 'Date of loss must be inside the cover period',
-        path: ['loss_date'],
-      })
-    }
-    if (loss && expiry && loss > expiry) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'Date of loss must be inside the cover period',
+        message: 'Date of loss must be yesterday or today, and inside the cover period',
         path: ['loss_date'],
       })
     }

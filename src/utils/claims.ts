@@ -120,6 +120,10 @@ export type PolicyVehicle = {
   model: string | null
   preselected: boolean
   certificateId: string | null
+  /** False when another cover is in force for this vehicle today (overlap). */
+  canRegister: boolean
+  /** Plain-language reason when the cover cannot take a claim. */
+  reason: string | null
 }
 
 export type PolicyDocumentSlot = {
@@ -128,7 +132,12 @@ export type PolicyDocumentSlot = {
   mandatory: boolean
   found: boolean
   hint: string | null
+  /** Linked file already on the cover (KYC / certificate), not an insurer template. */
   downloadUrl: string | null
+  /** Blank form the clerk can download, fill, and upload. */
+  templateUrl: string | null
+  /** Sample / filled example from the insurer. */
+  exampleUrl: string | null
   claimTypeIds: string[]
   requirementId: string | null
 }
@@ -166,6 +175,12 @@ export type PolicySearchHit = {
   insurerName: string | null
   coverTo: string | null
   vehicles: PolicyVehicle[]
+  /** True when this cover is the one in force for its vehicle today and can take a claim. */
+  canRegister: boolean
+  /** Badge text such as Active, Overlaps, Pending, or Expired. */
+  statusLabel: string | null
+  /** Why the cover cannot take a claim, shown under the card. */
+  reason: string | null
 }
 
 export type ClaimTypeOption = {
@@ -181,6 +196,8 @@ export type ClaimDocumentSlot = {
   mandatory: boolean
   requestNote: string | null
   downloadUrl: string | null
+  templateUrl: string | null
+  exampleUrl: string | null
   fileName: string | null
   slotKey: string | null
 }
@@ -240,6 +257,9 @@ export type ClaimDocumentRequirement = {
   mandatory: boolean
   allowsMultiple: boolean
   claimTypeIds: string[]
+  insurerOrganizationId: string | null
+  templateUrl: string | null
+  exampleUrl: string | null
 }
 
 export type InsurerClaimsContact = {
@@ -282,17 +302,23 @@ const BANNER_COPY: Record<GateBanner['key'], Record<GateStatus, string>> = {
   },
 }
 
+const emptySlotUrls = {
+  downloadUrl: null as string | null,
+  templateUrl: null as string | null,
+  exampleUrl: null as string | null,
+}
+
 const FALLBACK_SLOTS: PolicyDocumentSlot[] = [
-  { key: 'motor_certificate', label: 'Motor certificate', mandatory: true, found: false, hint: null, downloadUrl: null, claimTypeIds: [], requirementId: null },
-  { key: 'identity_card', label: 'National ID', mandatory: true, found: false, hint: null, downloadUrl: null, claimTypeIds: [], requirementId: null },
-  { key: 'vehicle_logbook', label: 'Logbook', mandatory: true, found: false, hint: null, downloadUrl: null, claimTypeIds: [], requirementId: null },
+  { key: 'motor_certificate', label: 'Motor certificate', mandatory: true, found: false, hint: null, ...emptySlotUrls, claimTypeIds: [], requirementId: null },
+  { key: 'identity_card', label: 'National ID', mandatory: true, found: false, hint: null, ...emptySlotUrls, claimTypeIds: [], requirementId: null },
+  { key: 'vehicle_logbook', label: 'Logbook', mandatory: true, found: false, hint: null, ...emptySlotUrls, claimTypeIds: [], requirementId: null },
   {
     key: 'driving_licence',
     label: 'Driving licence',
     mandatory: false,
     found: false,
     hint: 'Not found on policy — please upload',
-    downloadUrl: null,
+    ...emptySlotUrls,
     claimTypeIds: [],
     requirementId: null,
   },
@@ -329,7 +355,8 @@ function pickBool(record: Record<string, unknown>, keys: string[], fallback = fa
   return fallback
 }
 
-function personName(record: Record<string, unknown>, keys: string[]): string | null {
+function personName(record: Record<string, unknown> | null, keys: string[]): string | null {
+  if (!record) return null
   for (const key of keys) {
     const value = record[key]
     if (typeof value === 'string' && value.trim()) return value.trim()
@@ -406,6 +433,69 @@ export function todayInNairobi(now = new Date()): string {
     month: '2-digit',
     day: '2-digit',
   }).format(now)
+}
+
+/** Yesterday in Africa/Nairobi, as YYYY-MM-DD. */
+export function yesterdayInNairobi(now = new Date()): string {
+  const today = todayInNairobi(now)
+  return addCalendarDays(today, -1) ?? today
+}
+
+export type LossDateBounds = {
+  min: string
+  max: string
+} | null
+
+/**
+ * Selectable date-of-loss window: [yesterday, today] ∩ [cover_from, cover_to].
+ * Returns null when there is no overlap (claim cannot be triggered).
+ */
+export function lossDateBounds(input: {
+  issuedDate?: string | null
+  expiryDate?: string | null
+  today?: string
+}): LossDateBounds {
+  const today = input.today ?? todayInNairobi()
+  const yesterday = addCalendarDays(today, -1)
+  if (!yesterday) return null
+
+  const coverFrom = dateOnly(input.issuedDate ?? null)
+  const coverTo = dateOnly(input.expiryDate ?? null)
+
+  let min = yesterday
+  let max = today
+
+  if (coverFrom && coverFrom > min) {
+    min = coverFrom
+  }
+  if (coverTo && coverTo < max) {
+    max = coverTo
+  }
+
+  if (min > max) {
+    return null
+  }
+
+  return { min, max }
+}
+
+/**
+ * Why a claim cannot be filed when the loss window is empty.
+ * Future-start covers get a specific "not active until" sentence.
+ */
+export function coverClaimBlockedMessage(input: {
+  issuedDate?: string | null
+  expiryDate?: string | null
+  today?: string
+}): string {
+  const today = input.today ?? todayInNairobi()
+  const coverFrom = dateOnly(input.issuedDate ?? null)
+
+  if (coverFrom && coverFrom > today) {
+    return `Cover is not active until ${formatClaimDisplayDate(coverFrom)}, claim cannot be registered`
+  }
+
+  return 'This cover is not in force for yesterday or today, so a claim cannot be registered'
 }
 
 export function humanizeStatus(status: string | null | undefined): string {
@@ -617,7 +707,9 @@ function readSlots(record: Record<string, unknown> | null): PolicyDocumentSlot[]
       mandatory: pickBool(slot, ['is_mandatory', 'mandatory']),
       found,
       hint: pickString(slot, ['missing_message', 'hint', 'note', 'description']),
-      downloadUrl: pickString(slot, ['download_url', 'url', 'template_url']),
+      downloadUrl: pickString(slot, ['download_url', 'url']),
+      templateUrl: pickString(slot, ['template_url']),
+      exampleUrl: pickString(slot, ['example_url']),
       claimTypeIds: idList(slot.applicable_claim_type_ids ?? slot.claim_type_ids ?? slot.claim_types),
       requirementId: pickString(slot, ['requirement_id']),
     }
@@ -635,7 +727,7 @@ function extrasForType(typeName: string): PolicyDocumentSlot[] {
       mandatory: true,
       found: false,
       hint: null,
-      downloadUrl: null,
+      ...emptySlotUrls,
       claimTypeIds: [],
       requirementId: null,
     })
@@ -647,7 +739,7 @@ function extrasForType(typeName: string): PolicyDocumentSlot[] {
       mandatory: true,
       found: false,
       hint: null,
-      downloadUrl: null,
+      ...emptySlotUrls,
       claimTypeIds: [],
       requirementId: null,
     })
@@ -658,7 +750,7 @@ function extrasForType(typeName: string): PolicyDocumentSlot[] {
     mandatory: false,
     found: false,
     hint: 'Optional',
-    downloadUrl: null,
+    ...emptySlotUrls,
     claimTypeIds: [],
     requirementId: null,
   })
@@ -700,6 +792,8 @@ function readVehicles(record: Record<string, unknown>): PolicyVehicle[] {
       model,
       preselected: pickBool(vehicle, ['preselected']),
       certificateId: pickString(vehicle, ['certificate_id']),
+      canRegister: pickBool(vehicle, ['can_register']),
+      reason: pickString(vehicle, ['reason']),
     }
   }).filter((vehicle) => vehicle.id)
 }
@@ -721,6 +815,9 @@ export function normalizePolicyHit(raw: unknown): PolicySearchHit | null {
     insurerName: personName(raw, ['insurer_name', 'insurer']),
     coverTo: dateOnly(pickString(raw, ['cover_to', 'expiry_date'])),
     vehicles,
+    canRegister: pickBool(raw, ['can_register']),
+    statusLabel: pickString(raw, ['status_label']),
+    reason: pickString(raw, ['reason']),
   }
 }
 
@@ -828,6 +925,8 @@ function readClaimDocuments(record: Record<string, unknown>): ClaimDocumentSlot[
       downloadUrl: current
         ? pickString(current, ['download_url', 'url'])
         : pickString(slot, ['download_url', 'url']),
+      templateUrl: pickString(slot, ['template_url']),
+      exampleUrl: pickString(slot, ['example_url']),
       fileName: current ? pickString(current, ['original_name', 'name', 'file_name']) : null,
       slotKey: pickString(slot, ['slot_key', 'key']),
     }
@@ -1016,6 +1115,9 @@ export function normalizeRequirements(body: JsonBody | null | undefined): ClaimD
     mandatory: pickBool(row, ['is_mandatory', 'mandatory']),
     allowsMultiple: pickBool(row, ['allows_multiple', 'multiple', 'multiple_files']),
     claimTypeIds: idList(row.applicable_claim_type_ids ?? row.claim_type_ids ?? row.claim_types),
+    insurerOrganizationId: pickString(row, ['insurer_organization_id']),
+    templateUrl: pickString(row, ['template_url']),
+    exampleUrl: pickString(row, ['example_url']),
   })).filter((row) => row.id)
 }
 

@@ -122,7 +122,7 @@ export function ClaimDocuments({
         <p className="text-sm text-muted-foreground">No document slots on this claim yet.</p>
       )}
 
-      <ClaimGrid>
+      <ClaimGrid className="md:grid-cols-2 xl:grid-cols-2">
         {claim.documents.map((slot) => (
           <ClaimSurface key={slot.id} padding="sm" className="flex break-inside-avoid flex-col gap-3 bg-background/60">
             <div className="flex flex-wrap items-center gap-2">
@@ -134,10 +134,24 @@ export function ClaimDocuments({
             </div>
             {slot.requestNote && <p className="text-sm text-muted-foreground">{slot.requestNote}</p>}
             {slot.fileName && <p className="text-sm">{slot.fileName}</p>}
-            {slot.downloadUrl && (
-              <a className="text-sm text-primary underline" href={slot.downloadUrl} target="_blank" rel="noreferrer">
-                Download
-              </a>
+            {(slot.downloadUrl || slot.templateUrl || slot.exampleUrl) && (
+              <div className="flex flex-wrap gap-3">
+                {slot.downloadUrl && (
+                  <a className="text-sm text-primary underline" href={slot.downloadUrl} target="_blank" rel="noreferrer">
+                    Download
+                  </a>
+                )}
+                {slot.templateUrl && (
+                  <a className="text-sm text-primary underline" href={slot.templateUrl} target="_blank" rel="noreferrer">
+                    Download template
+                  </a>
+                )}
+                {slot.exampleUrl && (
+                  <a className="text-sm text-primary underline" href={slot.exampleUrl} target="_blank" rel="noreferrer">
+                    Download sample
+                  </a>
+                )}
+              </div>
             )}
             <input
               type="file"

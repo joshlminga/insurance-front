@@ -18,6 +18,8 @@ import {
   countWords,
   earliestClaimNotificationDate,
   formatClaimDisplayDate,
+  coverClaimBlockedMessage,
+  lossDateBounds,
   normalizeClaimTypes,
   readCreatedClaim,
   readCreatedTypeId,
@@ -122,11 +124,13 @@ export function ClaimRegisterForm({
     : null
   const today = todayInNairobi()
   const noticeMin = earliestClaimNotificationDate(lossDate || null, today)
-  const lossMax = (() => {
-    const expiry = policy.expiryDate?.slice(0, 10)
-    if (expiry && expiry < today) return expiry
-    return today
-  })()
+  // Loss may only be yesterday or today, and must sit inside the cover period.
+  const lossWindow = lossDateBounds({
+    issuedDate: policy.issuedDate,
+    expiryDate: policy.expiryDate,
+    today,
+  })
+  const canTriggerClaim = lossWindow !== null
   const organizationLabel = policy.organizationName?.trim() || 'organization'
   const insurerLabel = policy.insurerName?.trim() || 'insurer'
 
@@ -422,12 +426,11 @@ export function ClaimRegisterForm({
                   <ReuseableInput
                     control={form.control}
                     name="claimed_amount"
-                    label="Claimed amount"
+                    label="Claimed amount (optional)"
                     thousandsSeparator
                     min="0"
                     step="0.01"
                     className={claimFieldClass}
-                    required
                   />
                 </div>
               </div>
@@ -437,6 +440,15 @@ export function ClaimRegisterForm({
           {/* Loss & dates: one 4/4/4 row for dates, then full-width note */}
           <ClaimSurface>
             <h2 className="mb-4 text-base font-semibold">Loss & dates</h2>
+            {!canTriggerClaim && (
+              <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                {coverClaimBlockedMessage({
+                  issuedDate: policy.issuedDate,
+                  expiryDate: policy.expiryDate,
+                  today,
+                })}
+              </p>
+            )}
             <div className="flex flex-col gap-4">
               <div className={row344}>
                 <div className={col4}>
@@ -445,10 +457,11 @@ export function ClaimRegisterForm({
                     name="loss_date"
                     label="Date of loss"
                     type="date"
-                    min={policy.issuedDate ?? undefined}
-                    max={lossMax}
+                    min={lossWindow?.min}
+                    max={lossWindow?.max}
                     className={claimFieldClass}
                     required
+                    disabled={!canTriggerClaim}
                   />
                 </div>
                 <div className={col4}>
@@ -498,7 +511,12 @@ export function ClaimRegisterForm({
           <Button type="button" variant="outline" className="rounded-xl" onClick={onBack}>
             Back to Search
           </Button>
-          <Button type="button" className="rounded-xl" onClick={() => void continueToDocuments()}>
+          <Button
+            type="button"
+            className="rounded-xl"
+            disabled={!canTriggerClaim}
+            onClick={() => void continueToDocuments()}
+          >
             Continue to documents
           </Button>
         </div>
@@ -570,7 +588,7 @@ export function ClaimRegisterForm({
             )}
 
             {documentMode === 'have_documents' && (
-              <ClaimGrid>
+              <ClaimGrid className="md:grid-cols-2 xl:grid-cols-2">
                 {slots.map((slot) => (
                   <ClaimUploadSlot
                     key={slot.key}
@@ -579,6 +597,8 @@ export function ClaimRegisterForm({
                     found={slot.found}
                     hint={slot.hint}
                     downloadUrl={slot.downloadUrl}
+                    templateUrl={slot.templateUrl}
+                    exampleUrl={slot.exampleUrl}
                     file={files[slot.key] ?? null}
                     onFileChange={(file) => {
                       setFiles((current) => ({ ...current, [slot.key]: file }))
@@ -662,6 +682,8 @@ function ClaimUploadSlot({
   found,
   hint,
   downloadUrl,
+  templateUrl,
+  exampleUrl,
   file,
   onFileChange,
 }: {
@@ -670,6 +692,8 @@ function ClaimUploadSlot({
   found: boolean
   hint?: string | null
   downloadUrl?: string | null
+  templateUrl?: string | null
+  exampleUrl?: string | null
   file: File | null
   onFileChange: (file: File | null) => void
 }) {
@@ -688,10 +712,24 @@ function ClaimUploadSlot({
         )}
       </div>
       {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
-      {downloadUrl && (
-        <a className="text-sm text-primary underline" href={downloadUrl} target="_blank" rel="noreferrer">
-          Open file already on the cover
-        </a>
+      {(downloadUrl || templateUrl || exampleUrl) && (
+        <div className="flex flex-wrap gap-3">
+          {downloadUrl && (
+            <a className="text-sm text-primary underline" href={downloadUrl} target="_blank" rel="noreferrer">
+              Open file already on the cover
+            </a>
+          )}
+          {templateUrl && (
+            <a className="text-sm text-primary underline" href={templateUrl} target="_blank" rel="noreferrer">
+              Download template
+            </a>
+          )}
+          {exampleUrl && (
+            <a className="text-sm text-primary underline" href={exampleUrl} target="_blank" rel="noreferrer">
+              Download sample
+            </a>
+          )}
+        </div>
       )}
 
       <input
@@ -774,7 +812,10 @@ function buildClaimFormData(
   formData.append('category', 'general')
   formData.append('claim_type_id', values.claim_type_id)
   formData.append('tat_days', values.tat_days)
-  formData.append('claimed_amount', values.claimed_amount)
+  const amount = values.claimed_amount.trim().replace(/,/g, '')
+  if (amount !== '') {
+    formData.append('claimed_amount', amount)
+  }
   formData.append('loss_date', values.loss_date)
   formData.append('notified_to_organization_date', values.notified_to_organization_date)
   formData.append('notified_to_insurer_date', values.notified_to_insurer_date)

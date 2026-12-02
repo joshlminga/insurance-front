@@ -10,12 +10,13 @@ import {
   normalizePolicy,
   normalizePolicyHit,
   readPaginated,
+  type PolicySearchHit,
 } from '@/utils/claims'
 import { EROUTES, claimsDetailPath } from '@/utils/enums'
 import { extractErrorMessage } from '@/utils/helpers'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Building2, List } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link } from 'react-router-dom'
 import {
@@ -51,7 +52,6 @@ export function ClaimsMotorPage() {
   const [registrationHint, setRegistrationHint] = useState<string | null>(null)
   const [created, setCreated] = useState<{ claimNumber: string; uuid: string | null } | null>(null)
   const [query, setQuery] = useState<string | null>(null)
-
   const searchForm = useForm<ClaimSearchValues>({
     resolver: zodResolver(claimSearchSchema),
     defaultValues: { term: '' },
@@ -78,10 +78,32 @@ export function ClaimsMotorPage() {
     queryOptions: { enabled: canFetch && step === 'form' && Boolean(certificateId) },
   })
 
-  const hits = readPaginated<unknown>(search.data, ['policies']).rows
-    .map((row) => normalizePolicyHit(row))
-    .filter((row): row is NonNullable<typeof row> => row != null)
+  const hits = useMemo(
+    () => readPaginated<unknown>(search.data, ['policies']).rows
+      .map((row) => normalizePolicyHit(row))
+      .filter((row): row is PolicySearchHit => row != null),
+    [search.data],
+  )
   const policy = policyQuery.data ? normalizePolicy(policyQuery.data) : null
+
+  // Opens the claim start form for one cover (used by the Register button and the single-result auto-open).
+  const openRegisterForm = (hit: PolicySearchHit) => {
+    setCertificateId(hit.certificateId)
+    setRegistrationHint(hit.registration)
+    setStep('form')
+  }
+
+  // When a new result set arrives with exactly one cover that can take a claim, open the form directly.
+  // Compared by reference, so going Back to Search does not reopen the form.
+  const [seenResults, setSeenResults] = useState(search.data)
+  if (search.data !== seenResults) {
+    setSeenResults(search.data)
+
+    const onlyHit = hits.length === 1 ? hits[0] : null
+    if (query && onlyHit?.canRegister) {
+      openRegisterForm(onlyHit)
+    }
+  }
 
   const onSearch = (values: ClaimSearchValues) => {
     if (!canFetch) {
@@ -206,8 +228,14 @@ export function ClaimsMotorPage() {
                           </p>
                           <p className="mt-1 text-lg font-semibold">{hit.registration || '—'}</p>
                         </div>
-                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
-                          Issued
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            hit.canRegister
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-muted text-muted-foreground'
+                          }`}
+                        >
+                          {hit.statusLabel ?? 'Issued'}
                         </span>
                       </div>
                       <ClaimGrid className="gap-2 md:grid-cols-2 xl:grid-cols-2">
@@ -216,14 +244,14 @@ export function ClaimsMotorPage() {
                         <ClaimStatTile label="Insurer" value={hit.insurerName} />
                         <ClaimStatTile label="Cover to" value={formatClaimDisplayDate(hit.coverTo)} />
                       </ClaimGrid>
+                      {!hit.canRegister && hit.reason && (
+                        <p className="text-sm text-muted-foreground">{hit.reason}</p>
+                      )}
                       <Button
                         type="button"
                         className="mt-auto w-full rounded-xl"
-                        onClick={() => {
-                          setCertificateId(hit.certificateId)
-                          setRegistrationHint(hit.registration)
-                          setStep('form')
-                        }}
+                        disabled={!hit.canRegister}
+                        onClick={() => openRegisterForm(hit)}
                       >
                         Register
                       </Button>

@@ -194,9 +194,12 @@ function DocumentRequirementSettings({
   orgContextHeaders?: Record<string, string>
 }) {
   const orgConfig = orgContextHeaders ? { headers: orgContextHeaders } : undefined
+  const [insurerId, setInsurerId] = useState('')
   const requirementsQuery = UseApiQuery<SubmitResponse>({
     url: CLAIMS_API.requirements,
+    params: { insurer_organization_id: insurerId || undefined },
     config: orgConfig,
+    queryOptions: { enabled: Boolean(insurerId) },
   })
   const typesQuery = UseApiQuery<SubmitResponse>({
     url: CLAIMS_API.types,
@@ -206,6 +209,8 @@ function DocumentRequirementSettings({
   const types = normalizeClaimTypes(typesQuery.data)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingTemplateUrl, setEditingTemplateUrl] = useState<string | null>(null)
+  const [editingExampleUrl, setEditingExampleUrl] = useState<string | null>(null)
   const [templateFile, setTemplateFile] = useState<File | null>(null)
   const [exampleFile, setExampleFile] = useState<File | null>(null)
 
@@ -222,6 +227,8 @@ function DocumentRequirementSettings({
 
   const resetForm = () => {
     setEditingId(null)
+    setEditingTemplateUrl(null)
+    setEditingExampleUrl(null)
     setTemplateFile(null)
     setExampleFile(null)
     form.reset({
@@ -234,12 +241,18 @@ function DocumentRequirementSettings({
   }
 
   const openCreate = () => {
+    if (!insurerId) {
+      ShowToast.error('Choose an insurer first.')
+      return
+    }
     resetForm()
     setDialogOpen(true)
   }
 
   const openEdit = (requirement: (typeof requirements)[number]) => {
     setEditingId(requirement.id)
+    setEditingTemplateUrl(requirement.templateUrl)
+    setEditingExampleUrl(requirement.exampleUrl)
     setTemplateFile(null)
     setExampleFile(null)
     form.reset({
@@ -288,58 +301,103 @@ function DocumentRequirementSettings({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex justify-end">
-        <Button type="button" className="rounded-xl" onClick={openCreate}>
-          Add requirement
-        </Button>
-      </div>
+      <ClaimSurface>
+        <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-end">
+          <ReuseableSelectInsurerInput
+            value={insurerId}
+            onChange={(value) => {
+              setInsurerId(value)
+              resetForm()
+              setDialogOpen(false)
+            }}
+            label="Insurer"
+            required
+            placeholder="Select insurer..."
+          />
+          <Button type="button" className="rounded-xl" onClick={openCreate} disabled={!insurerId}>
+            Add requirement
+          </Button>
+        </div>
+      </ClaimSurface>
 
-      {requirements.length === 0 && (
+      {!insurerId && (
         <ClaimSurface padding="sm">
-          <p className="text-sm text-muted-foreground">No document requirements yet.</p>
+          <p className="text-sm text-muted-foreground">Select an insurer to manage its document templates.</p>
         </ClaimSurface>
       )}
 
-      <ClaimGrid>
-        {requirements.map((requirement) => (
-          <ClaimSurface key={requirement.id} className="flex h-full flex-col gap-3">
-            <div>
-              <p className="font-semibold">{requirement.label}</p>
-              {requirement.description && (
-                <p className="mt-1 text-sm text-muted-foreground">{requirement.description}</p>
-              )}
-              <p className="mt-2 text-sm text-muted-foreground">
-                {requirement.mandatory ? 'Mandatory' : 'Optional'}
-                {requirement.allowsMultiple ? ' · Multiple files' : ''}
-                {requirement.claimTypeIds.length
-                  ? ` · ${requirement.claimTypeIds.length} claim type(s)`
-                  : ' · All claim types'}
-              </p>
-            </div>
-            <div className="mt-auto flex gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="rounded-lg"
-                onClick={() => openEdit(requirement)}
-              >
-                Edit
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="rounded-lg"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate({ id: requirement.id })}
-              >
-                Delete
-              </Button>
-            </div>
-          </ClaimSurface>
-        ))}
-      </ClaimGrid>
+      {insurerId && requirements.length === 0 && !requirementsQuery.isFetching && (
+        <ClaimSurface padding="sm">
+          <p className="text-sm text-muted-foreground">No document requirements for this insurer yet.</p>
+        </ClaimSurface>
+      )}
+
+      {insurerId && (
+        <ClaimGrid>
+          {requirements.map((requirement) => (
+            <ClaimSurface key={requirement.id} className="flex h-full flex-col gap-3">
+              <div>
+                <p className="font-semibold">{requirement.label}</p>
+                {requirement.description && (
+                  <p className="mt-1 text-sm text-muted-foreground">{requirement.description}</p>
+                )}
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {requirement.mandatory ? 'Mandatory' : 'Optional'}
+                  {requirement.allowsMultiple ? ' · Multiple files' : ''}
+                  {requirement.claimTypeIds.length
+                    ? ` · ${requirement.claimTypeIds.length} claim type(s)`
+                    : ' · All claim types'}
+                </p>
+                {(requirement.templateUrl || requirement.exampleUrl) && (
+                  <div className="mt-2 flex flex-wrap gap-3">
+                    {requirement.templateUrl && (
+                      <a
+                        className="text-sm text-primary underline"
+                        href={requirement.templateUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Download template
+                      </a>
+                    )}
+                    {requirement.exampleUrl && (
+                      <a
+                        className="text-sm text-primary underline"
+                        href={requirement.exampleUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Download sample
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="mt-auto flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="rounded-lg"
+                  onClick={() => openEdit(requirement)}
+                >
+                  Edit
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="rounded-lg"
+                  disabled={remove.isPending}
+                  onClick={() => remove.mutate({ id: requirement.id })}
+                >
+                  Delete
+                </Button>
+              </div>
+            </ClaimSurface>
+          ))}
+        </ClaimGrid>
+      )}
 
       {/* Create / edit requirement in a dialog — keeps the tab as a card grid */}
       <Dialog
@@ -356,7 +414,12 @@ function DocumentRequirementSettings({
           <form
             className="grid gap-3 py-2"
             onSubmit={form.handleSubmit((values) => {
+              if (!insurerId) {
+                ShowToast.error('Choose an insurer first.')
+                return
+              }
               const formData = new FormData()
+              formData.append('insurer_organization_id', insurerId)
               formData.append('label', values.label.trim())
               formData.append('description', values.description ?? '')
               formData.append('is_mandatory', values.is_mandatory ? '1' : '0')
@@ -419,17 +482,27 @@ function DocumentRequirementSettings({
             </div>
             <Label className="grid gap-1 text-sm font-medium">
               Template file
+              {editingTemplateUrl && (
+                <a className="text-sm font-normal text-primary underline" href={editingTemplateUrl} target="_blank" rel="noreferrer">
+                  Download current template
+                </a>
+              )}
               <input type="file" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" onChange={(event) => setTemplateFile(event.target.files?.[0] ?? null)} />
             </Label>
             <Label className="grid gap-1 text-sm font-medium">
-              Example file
+              Example / sample file
+              {editingExampleUrl && (
+                <a className="text-sm font-normal text-primary underline" href={editingExampleUrl} target="_blank" rel="noreferrer">
+                  Download current sample
+                </a>
+              )}
               <input type="file" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" onChange={(event) => setExampleFile(event.target.files?.[0] ?? null)} />
             </Label>
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" onClick={() => { setDialogOpen(false); resetForm() }}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={save.isPending}>
+              <Button type="submit" disabled={save.isPending || !insurerId}>
                 {save.isPending ? 'Saving…' : 'Save requirement'}
               </Button>
             </div>

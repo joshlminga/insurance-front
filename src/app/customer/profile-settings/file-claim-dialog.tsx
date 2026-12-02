@@ -16,6 +16,8 @@ import {
     CUSTOMER_CLAIMS_API,
     countWords,
     formatClaimDisplayDate,
+    coverClaimBlockedMessage,
+    lossDateBounds,
     normalizeClaimTypes,
     normalizePolicy,
     normalizePolicyHit,
@@ -148,8 +150,16 @@ function CoverPicker({ onPick }: { onPick: (certificateId: string) => void }) {
                                 Cover until {formatClaimDisplayDate(hit.coverTo)}
                                 {statusLabel ? ` · ${statusLabel}` : ''}
                             </p>
+                            {!hit.canRegister && hit.reason && (
+                                <p className="text-xs text-muted-foreground">{hit.reason}</p>
+                            )}
                         </div>
-                        <Button type="button" size="sm" onClick={() => onPick(hit.certificateId)}>
+                        <Button
+                            type="button"
+                            size="sm"
+                            disabled={!hit.canRegister}
+                            onClick={() => onPick(hit.certificateId)}
+                        >
                             File claim
                         </Button>
                     </li>
@@ -237,11 +247,14 @@ function ClaimFormFields({
         [policy.documents, selectedType?.name, values.claimTypeId],
     )
 
-    // Loss date must be today or earlier, and inside the cover period.
+    // Loss date: yesterday or today, and inside the cover period.
     const today = todayInNairobi()
-    const expiry = policy.expiryDate?.slice(0, 10)
-    const lossMax = expiry && expiry < today ? expiry : today
-    const lossMin = policy.issuedDate?.slice(0, 10)
+    const lossWindow = lossDateBounds({
+        issuedDate: policy.issuedDate,
+        expiryDate: policy.expiryDate,
+        today,
+    })
+    const canTriggerClaim = lossWindow !== null
 
     const createClaim = UseApiMutation<SubmitResponse, FormData>({
         url: CUSTOMER_CLAIMS_API.claims,
@@ -262,9 +275,17 @@ function ClaimFormFields({
         const found: Record<string, string> = {}
         if (policy.vehicles.length > 1 && !values.vehicleId) found.vehicleId = 'Choose a vehicle'
         if (!values.claimTypeId) found.claimTypeId = 'Choose a claim type'
-        if (!values.lossDate) found.lossDate = 'Enter the date of loss'
-        else if (values.lossDate > lossMax) found.lossDate = 'Date of loss cannot be after today or the cover end'
-        else if (lossMin && values.lossDate < lossMin) found.lossDate = 'Date of loss must be inside the cover period'
+        if (!canTriggerClaim) {
+            found.lossDate = coverClaimBlockedMessage({
+                issuedDate: policy.issuedDate,
+                expiryDate: policy.expiryDate,
+                today,
+            })
+        } else if (!values.lossDate) {
+            found.lossDate = 'Enter the date of loss'
+        } else if (values.lossDate < lossWindow.min || values.lossDate > lossWindow.max) {
+            found.lossDate = 'Date of loss must be yesterday or today, and inside the cover period'
+        }
         if (!values.phone.trim()) found.phone = 'Enter a phone number'
         if (values.claimedAmount && !(Number(values.claimedAmount.replace(/,/g, '')) >= 0)) {
             found.claimedAmount = 'Enter a valid amount'
@@ -295,7 +316,10 @@ function ClaimFormFields({
         body.append('claim_type_id', values.claimTypeId)
         body.append('loss_date', values.lossDate)
         body.append('claimant_phone', values.phone.trim())
-        body.append('claimed_amount', values.claimedAmount.replace(/,/g, ''))
+        const amount = values.claimedAmount.trim().replace(/,/g, '')
+        if (amount !== '') {
+            body.append('claimed_amount', amount)
+        }
         body.append('note', values.note)
         body.append('document_mode', values.documentMode)
         if (values.documentMode === 'have_documents') {
@@ -326,6 +350,16 @@ function ClaimFormFields({
                 </p>
             )}
 
+            {!canTriggerClaim && (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                    {coverClaimBlockedMessage({
+                        issuedDate: policy.issuedDate,
+                        expiryDate: policy.expiryDate,
+                        today,
+                    })}
+                </p>
+            )}
+
             {policy.vehicles.length > 1 && (
                 <Field label="Vehicle" error={errors.vehicleId}>
                     <select
@@ -335,7 +369,9 @@ function ClaimFormFields({
                     >
                         <option value="">Select a vehicle</option>
                         {policy.vehicles.map((vehicle) => (
-                            <option key={vehicle.id} value={vehicle.id}>{vehicle.label}</option>
+                            <option key={vehicle.id} value={vehicle.id} disabled={!vehicle.canRegister}>
+                                {vehicle.canRegister ? vehicle.label : `${vehicle.label} (not claimable today)`}
+                            </option>
                         ))}
                     </select>
                 </Field>
@@ -358,9 +394,10 @@ function ClaimFormFields({
                 <Field label="Date of loss" error={errors.lossDate}>
                     <Input
                         type="date"
-                        min={lossMin}
-                        max={lossMax}
+                        min={lossWindow?.min}
+                        max={lossWindow?.max}
                         value={values.lossDate}
+                        disabled={!canTriggerClaim}
                         onChange={(event) => setField('lossDate', event.target.value)}
                     />
                 </Field>
@@ -419,6 +456,40 @@ function ClaimFormFields({
                             {slot.hint && !slot.found && (
                                 <p className="mb-2 text-xs text-muted-foreground">{slot.hint}</p>
                             )}
+                            {(slot.downloadUrl || slot.templateUrl || slot.exampleUrl) && (
+                                <div className="mb-2 flex flex-wrap gap-3">
+                                    {slot.downloadUrl && (
+                                        <a
+                                            className="text-sm text-primary underline"
+                                            href={slot.downloadUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                        >
+                                            Open file already on the cover
+                                        </a>
+                                    )}
+                                    {slot.templateUrl && (
+                                        <a
+                                            className="text-sm text-primary underline"
+                                            href={slot.templateUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                        >
+                                            Download template
+                                        </a>
+                                    )}
+                                    {slot.exampleUrl && (
+                                        <a
+                                            className="text-sm text-primary underline"
+                                            href={slot.exampleUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                        >
+                                            Download sample
+                                        </a>
+                                    )}
+                                </div>
+                            )}
                             <Input
                                 type="file"
                                 accept={fileAccept}
@@ -438,7 +509,7 @@ function ClaimFormFields({
                 <Button type="button" variant="outline" onClick={onBack} disabled={createClaim.isPending}>
                     Back
                 </Button>
-                <Button type="button" onClick={onSubmit} disabled={createClaim.isPending}>
+                <Button type="button" onClick={onSubmit} disabled={createClaim.isPending || !canTriggerClaim}>
                     {createClaim.isPending ? 'Submitting…' : 'Submit claim'}
                 </Button>
             </div>
