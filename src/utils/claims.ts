@@ -161,6 +161,11 @@ export type PolicySnapshot = {
   vehicles: PolicyVehicle[]
   selectedVehicleId: string | null
   banners: GateBanner[]
+  /** Short words for the three gate tiles: "Active", "Approved", ... Null when the API sent none. */
+  riskNoteLabel: string | null
+  debitNoteLabel: string | null
+  /** Instalments paid out of the total, for the "1 of 2 paid" tile. */
+  premiumPaid: { paid: number; total: number } | null
   documents: PolicyDocumentSlot[]
 }
 
@@ -927,8 +932,19 @@ export function normalizePolicy(body: JsonBody | null | undefined): PolicySnapsh
       ?? vehicles.find((vehicle) => vehicle.preselected)?.id
       ?? (vehicles.length === 1 ? vehicles[0].id : null),
     banners: readGateBanners(gate),
+    riskNoteLabel: pickString(childRecord(isRecord(gate) ? gate : null, 'risk_note'), ['label']),
+    debitNoteLabel: pickString(childRecord(isRecord(gate) ? gate : null, 'debit_note'), ['label']),
+    premiumPaid: readPremiumPaid(gate),
     documents: readSlots(data).length ? readSlots(data) : readSlots(policy),
   }
+}
+
+/** gate.premium paid_count / total_count, or null when the API did not send them. */
+function readPremiumPaid(gate: unknown): { paid: number; total: number } | null {
+  const premium = childRecord(isRecord(gate) ? gate : null, 'premium')
+  const total = pickNumber(premium, ['total_count'])
+  const paid = pickNumber(premium, ['paid_count'])
+  return total !== null && paid !== null ? { paid, total } : null
 }
 
 function tatFrom(record: Record<string, unknown>, status: string): { badge: TatBadge | null; due: string | null } {
@@ -1089,11 +1105,19 @@ export function normalizeClaimDetail(body: JsonBody | null | undefined): ClaimDe
 }
 
 /** Staff who can handle claims (GET claims/handlers). Used by the Handler filter. */
-export function normalizeHandlers(body: JsonBody | null | undefined): { id: string; name: string }[] {
+export type HandlerOption = {
+  id: string
+  name: string
+  /** Claims this person is handling that are not closed yet ("14 open claims in queue"). */
+  openClaims: number
+}
+
+export function normalizeHandlers(body: JsonBody | null | undefined): HandlerOption[] {
   const { rows } = readPaginated<unknown>(body, ['handlers'])
   return rows.filter(isRecord).map((row) => ({
     id: pickString(row, ['id']) ?? '',
     name: pickString(row, ['name']) ?? 'Handler',
+    openClaims: numberOr(row, ['open_claims']),
   })).filter((row) => row.id)
 }
 

@@ -119,7 +119,8 @@ export function ClaimsMotorPage() {
 
   return (
     <div className={claimsPageClass}>
-      {step !== 'search' && (
+      {/* The register form (step 'form') brings its own hero and breadcrumb. */}
+      {step === 'done' && (
         <PageHeader
           title="Log a motor claim"
           description="Review the cover, then register the claim."
@@ -259,6 +260,7 @@ export function ClaimsMotorPage() {
               )}
               {policy && (
                 <ClaimRegisterForm
+                  key={policy.certificateId}
                   policy={policy}
                   orgContextHeaders={orgContextHeaders}
                   onBack={() => setStep('search')}
