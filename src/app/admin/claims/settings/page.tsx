@@ -57,7 +57,7 @@ export function ClaimsSettingsPage() {
         title="Claims settings"
         description="Insurer email, document requirements, and email templates for motor claims."
         actions={[
-          { label: 'Motor search', variant: 'outline', href: EROUTES.CLAIMS },
+          { label: 'Dashboard', variant: 'outline', href: EROUTES.CLAIMS },
           { label: 'All claims', variant: 'outline', href: EROUTES.CLAIMS_LIST },
         ]}
       />

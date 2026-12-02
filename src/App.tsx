@@ -260,6 +260,7 @@ const ReceiptReportsMotorPage = lazy(() =>
   }))
 )
 const FinanceParametersIndexPage = lazy(() => import("./app/admin/finance/parameters"))
+const ClaimsDashboardPage = lazy(() => import("./app/admin/claims/dashboard/page").then(m => ({ default: m.ClaimsDashboardPage })))
 const ClaimsMotorPage = lazy(() => import("./app/admin/claims/page").then(m => ({ default: m.ClaimsMotorPage })))
 const ClaimsListPage = lazy(() => import("./app/admin/claims/list/page").then(m => ({ default: m.ClaimsListPage })))
 const ClaimsNewPage = lazy(() => import("./app/admin/claims/new/page").then(m => ({ default: m.ClaimsNewPage })))
@@ -1262,6 +1263,19 @@ export const router = createBrowserRouter([
                 <AdminModulePage
                   module={MODULES.CLAIMS}
                   permission="claims.list"
+                  productLine="Motor">
+                  <ClaimsDashboardPage />
+                </AdminModulePage>
+              </S>
+            ),
+          },
+          {
+            path: "claims/register",
+            element: (
+              <S>
+                <AdminModulePage
+                  module={MODULES.CLAIMS}
+                  permission="claims.create"
                   productLine="Motor">
                   <ClaimsMotorPage />
                 </AdminModulePage>

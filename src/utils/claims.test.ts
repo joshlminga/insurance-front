@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildCoverTimeline,
+  coverProgress,
+  coverStateNote,
+  coverStateOf,
+  formatDayMonthYear,
+  summarizeSearchHits,
+  detectSearchTerm,
+  formatCompactAmount,
+  formatKes,
+  normalizeClaimsDashboard,
+  normalizeClaimsListSummary,
+  normalizeDashboardClaimRow,
   CLAIM_NOTE_WORD_LIMIT,
   confirmationMessage,
   countWords,
@@ -247,6 +259,112 @@ describe('normalizePolicyHit', () => {
     expect(hit?.canRegister).toBe(false)
     expect(hit?.statusLabel).toBeNull()
   })
+
+  it('reads the enriched search fields and defaults them when missing', () => {
+    const hit = normalizePolicyHit({
+      certificate_id: 40,
+      invoice_id: 7,
+      insured_email: 'jane@example.com',
+      cover_from: '2026-01-01',
+      cover_to: '2026-12-30',
+      status: 'active',
+      vehicle_id: 9,
+      vehicle_year: 2021,
+      cover_type: 'Comprehensive',
+      sum_insured: 1500000,
+      premium: { status: 'paid', label: 'All', paid_count: 1, total_count: 1, paid_amount: '900000.00', total_amount: '900000.00', currency: 'KES' },
+      policies_on_record: 4,
+      claims: { total: 2, open: 1, last_status: 'settled', last_status_label: 'Settled / Paid' },
+      can_register: true,
+    })
+
+    expect(hit?.invoiceId).toBe('7')
+    expect(hit?.insuredEmail).toBe('jane@example.com')
+    expect(hit?.coverFrom).toBe('2026-01-01')
+    expect(hit?.vehicleYear).toBe(2021)
+    expect(hit?.sumInsured).toBe(1500000)
+    expect(hit?.premium).toMatchObject({ status: 'paid', paidAmount: 900000, currency: 'KES' })
+    expect(hit?.policiesOnRecord).toBe(4)
+    expect(hit?.claims).toEqual({ total: 2, open: 1, lastStatus: 'settled', lastStatusLabel: 'Settled / Paid' })
+
+    const bare = normalizePolicyHit({ certificate_id: 41 })
+    expect(bare?.sumInsured).toBeNull()
+    expect(bare?.premium).toBeNull()
+    expect(bare?.policiesOnRecord).toBe(1)
+    expect(bare?.claims.total).toBe(0)
+  })
+})
+
+describe('cover progress and states', () => {
+  it('counts the day of the cover and the days left', () => {
+    expect(coverProgress('2026-01-01', '2026-12-30', '2026-12-02')).toEqual({
+      totalDays: 364,
+      currentDay: 336,
+      daysLeft: 28,
+      percent: 92,
+    })
+  })
+
+  it('clamps before the cover starts and after it ends, and rejects bad dates', () => {
+    expect(coverProgress('2026-12-31', '2027-12-30', '2026-12-02')?.currentDay).toBe(1)
+    expect(coverProgress('2025-12-01', '2026-11-30', '2026-12-02')).toMatchObject({ currentDay: 365, daysLeft: -2, percent: 100 })
+    expect(coverProgress(null, '2026-12-30', '2026-12-02')).toBeNull()
+    expect(coverProgress('2026-12-30', '2026-01-01', '2026-12-02')).toBeNull()
+  })
+
+  it('maps API statuses to card states and notes', () => {
+    const base = normalizePolicyHit({ certificate_id: 1, cover_from: '2026-12-31', cover_to: '2027-12-30', reason: 'Not selectable: overlaps cover ending 30/December/2026' })!
+
+    expect(coverStateOf({ canRegister: true, status: 'active' })).toBe('active')
+    expect(coverStateOf({ canRegister: false, status: 'pending' })).toBe('upcoming')
+    expect(coverStateOf({ canRegister: false, status: 'overlaps' })).toBe('overlaps')
+    expect(coverStateOf({ canRegister: false, status: 'expired' })).toBe('expired')
+    expect(coverStateOf({ canRegister: false, status: null })).toBe('expired')
+
+    expect(coverStateNote({ ...base, status: 'pending' })).toBe('Cover starts 31 Dec 2026')
+    expect(coverStateNote({ ...base, status: 'expired', coverTo: '2026-11-30' })).toBe('Cover ended 30 Nov 2026')
+    expect(coverStateNote({ ...base, status: 'overlaps' })).toBe('Not selectable: overlaps cover ending 30/December/2026')
+  })
+
+  it('formats day month year', () => {
+    expect(formatDayMonthYear('2026-12-02')).toBe('02 Dec 2026')
+    expect(formatDayMonthYear(null)).toBe('—')
+  })
+})
+
+describe('summarizeSearchHits', () => {
+  it('counts active covers and counts open claims once per vehicle', () => {
+    const hits = [
+      normalizePolicyHit({ certificate_id: 1, vehicle_id: 9, can_register: true, claims: { open: 1 } })!,
+      normalizePolicyHit({ certificate_id: 2, vehicle_id: 9, claims: { open: 1 } })!,
+      normalizePolicyHit({ certificate_id: 3, vehicle_id: 10, claims: { open: 2 } })!,
+    ]
+
+    expect(summarizeSearchHits(hits)).toEqual({ found: 3, activeToday: 1, openClaims: 3 })
+  })
+})
+
+describe('buildCoverTimeline', () => {
+  it('lays covers out on a month axis with a today marker', () => {
+    const hits = [
+      normalizePolicyHit({ certificate_id: 1, policy_number: 'A', cover_from: '2026-01-01', cover_to: '2026-12-30', can_register: true })!,
+      normalizePolicyHit({ certificate_id: 2, policy_number: 'B', cover_from: '2026-12-31', cover_to: '2027-12-30', status: 'pending' })!,
+    ]
+
+    const timeline = buildCoverTimeline(hits, '2026-12-02')!
+
+    expect(timeline.months[0]).toEqual({ label: 'Jan', leftPercent: 0 })
+    expect(timeline.months).toHaveLength(24)
+    expect(timeline.bars[0]).toMatchObject({ certificateId: '1', state: 'active', leftPercent: 0 })
+    expect(timeline.bars[1].state).toBe('upcoming')
+    expect(timeline.bars[1].leftPercent).toBeGreaterThan(timeline.bars[0].leftPercent)
+    expect(timeline.todayPercent).toBeGreaterThan(0)
+    expect(timeline.todayPercent).toBeLessThan(timeline.bars[1].leftPercent)
+  })
+
+  it('returns null when no cover has dates', () => {
+    expect(buildCoverTimeline([normalizePolicyHit({ certificate_id: 1 })!], '2026-12-02')).toBeNull()
+  })
 })
 
 describe('normalizePolicy', () => {
@@ -435,5 +553,159 @@ describe('confirmationMessage', () => {
       },
     })
     expect(message).toMatch(/outstanding/i)
+  })
+})
+
+describe('detectSearchTerm', () => {
+  it('recognises emails, registrations and policy numbers', () => {
+    expect(detectSearchTerm('jane@example.com')).toBe('email')
+    expect(detectSearchTerm('KDP 936S')).toBe('registration')
+    expect(detectSearchTerm('kcz-112a')).toBe('registration')
+    expect(detectSearchTerm('Q-MTR-2026-000010')).toBe('policy')
+    expect(detectSearchTerm('POL-0060/2026')).toBe('policy')
+  })
+
+  it('returns null for empty or unclear text', () => {
+    expect(detectSearchTerm('   ')).toBeNull()
+    expect(detectSearchTerm('jane')).toBeNull()
+  })
+})
+
+describe('claims dashboard formatting', () => {
+  it('shortens big amounts', () => {
+    expect(formatCompactAmount(38_400_000)).toBe('38.4M')
+    expect(formatCompactAmount(3_450_000)).toBe('3.45M')
+    expect(formatCompactAmount(9_200)).toBe('9.2K')
+    expect(formatCompactAmount(450)).toBe('450')
+  })
+
+  it('formats whole shillings', () => {
+    expect(formatKes(2000000)).toBe('KES 2,000,000')
+    expect(formatKes(null)).toBe('—')
+  })
+})
+
+describe('normalizeClaimsDashboard', () => {
+  const body = {
+    data: {
+      currency: 'KES',
+      header: { open: 2, due_this_week: 1, my_queue: 1 },
+      kpis: {
+        open_claims: { count: 2, new_this_week: 3, insurers: 1 },
+        exposure: { amount: 1500, largest: { claim_number: 'CL-1', registration_number: 'KDP936S', amount: 1000 } },
+        overdue: { past_sla: 1, due_soon: 1, due_soon_days: 2 },
+        settlement: { average_days: 10, target_days: 14, settled_count: 1 },
+      },
+      weekly: [{ week_start: '2026-08-09', count: 3, amount: 1500 }],
+      pipeline: [{ key: 'document_pending', label: 'Document Pending', count: 1, overdue: 1, amount: 1000 }],
+      attention: [
+        {
+          key: 'past_sla',
+          severity: 'critical',
+          title: '1 claim past SLA',
+          detail: 'Oldest: CL-1',
+          count: 1,
+          action: { label: 'Review', target: 'claims', filter: { tat: 'overdue' } },
+        },
+        {
+          key: 'insurer_email_missing',
+          severity: 'warning',
+          title: '1 insurer missing claims email',
+          detail: 'Britam',
+          count: 1,
+          action: { label: 'Fix', target: 'settings', filter: null },
+        },
+      ],
+      by_loss_type: [{ label: 'Theft', count: 2 }],
+    },
+  }
+
+  it('maps the API payload to camelCase', () => {
+    const dashboard = normalizeClaimsDashboard(body)
+    expect(dashboard?.header).toEqual({ open: 2, dueThisWeek: 1, myQueue: 1 })
+    expect(dashboard?.openClaims.newThisWeek).toBe(3)
+    expect(dashboard?.exposure.largest).toEqual({ claimNumber: 'CL-1', registration: 'KDP936S', amount: 1000 })
+    expect(dashboard?.overdue).toEqual({ pastSla: 1, dueSoon: 1, dueSoonDays: 2 })
+    expect(dashboard?.settlement.averageDays).toBe(10)
+    expect(dashboard?.weekly[0]).toEqual({ weekStart: '2026-08-09', count: 3, amount: 1500 })
+    expect(dashboard?.pipeline[0]).toMatchObject({ key: 'document_pending', count: 1, overdue: 1 })
+    expect(dashboard?.byLossType).toEqual([{ label: 'Theft', count: 2 }])
+  })
+
+  it('keeps attention filters and targets', () => {
+    const [review, fix] = normalizeClaimsDashboard(body)?.attention ?? []
+    expect(review).toMatchObject({ severity: 'critical', target: 'claims', filter: { tat: 'overdue' }, actionLabel: 'Review' })
+    expect(fix).toMatchObject({ severity: 'warning', target: 'settings', filter: null })
+  })
+
+  it('falls back to zeros and empty lists when parts are missing', () => {
+    const dashboard = normalizeClaimsDashboard({ data: {} })
+    expect(dashboard?.header.open).toBe(0)
+    expect(dashboard?.exposure.largest).toBeNull()
+    expect(dashboard?.settlement.averageDays).toBeNull()
+    expect(dashboard?.pipeline).toEqual([])
+    expect(normalizeClaimsDashboard(null)).toBeNull()
+  })
+})
+
+describe('normalizeDashboardClaimRow', () => {
+  it('adds claim type and est. loss to a claim row', () => {
+    const row = normalizeDashboardClaimRow({
+      uuid: 'u-1',
+      claim_number: 'CL-1',
+      status: 'document_pending',
+      status_label: 'Document Pending',
+      claim_type: 'Theft',
+      claimant_name: 'Jane Insured',
+      claimed_amount: '1000.00',
+      currency: 'KES',
+      handler: { id: 1, name: 'Josh Minga' },
+      tat: { due_date: '2026-10-01', badge: 'overdue' },
+    })
+    expect(row).toMatchObject({
+      uuid: 'u-1',
+      claimType: 'Theft',
+      estLoss: 1000,
+      claimant_name: 'Jane Insured',
+      handler_name: 'Josh Minga',
+      tat_badge: 'overdue',
+      tat_due_date: '2026-10-01',
+    })
+  })
+})
+
+describe('normalizeClaimsListSummary', () => {
+  it('maps the list summary block', () => {
+    const summary = normalizeClaimsListSummary({
+      data: [],
+      summary: {
+        hero: { organization_name: 'LOLC', open: 3, exposure: 3500500, overdue: 1, closed_30d: 1, currency: 'KES' },
+        quick_views: { all_open: 3, mine: 1, overdue: 1, due_this_week: 2, over_1m: 2 },
+        stages: [{ key: 'document_pending', label: 'Document Pending', count: 1, overdue: 1, amount: 1500000 }],
+        filters: { insurers: [{ id: 5, name: 'Britam' }, { name: 'No id' }] },
+      },
+    })
+    expect(summary?.hero).toEqual({ organizationName: 'LOLC', open: 3, exposure: 3500500, overdue: 1, closed30d: 1, currency: 'KES' })
+    expect(summary?.quickViews.over_1m).toBe(2)
+    expect(summary?.stages[0]).toMatchObject({ key: 'document_pending', count: 1 })
+    expect(summary?.insurers).toEqual([{ id: '5', name: 'Britam' }])
+  })
+
+  it('returns null without a summary', () => {
+    expect(normalizeClaimsListSummary({ data: [] })).toBeNull()
+  })
+})
+
+describe('normalizeDashboardClaimRow list fields', () => {
+  it('reads insurer, documents and days remaining', () => {
+    const row = normalizeDashboardClaimRow({
+      uuid: 'u-2',
+      claim_number: 'CL-2',
+      status: 'document_pending',
+      insurer_name: 'APA Insurance',
+      documents: { received: 2, total: 6 },
+      tat: { due_date: '2026-10-01', badge: 'overdue', days_remaining: -4 },
+    })
+    expect(row).toMatchObject({ insurerName: 'APA Insurance', documentsReceived: 2, documentsTotal: 6, daysRemaining: -4 })
   })
 })

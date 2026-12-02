@@ -58,7 +58,7 @@ export function ClaimsDetailPage() {
         title={claim?.claim_number || 'Claim'}
         description="Update the handler, documents, status, and emails for this claim."
         actions={[
-          { label: 'Motor search', variant: 'outline', href: EROUTES.CLAIMS },
+          { label: 'Dashboard', variant: 'outline', href: EROUTES.CLAIMS },
           { label: 'All claims', variant: 'outline', href: EROUTES.CLAIMS_LIST },
         ]}
       />

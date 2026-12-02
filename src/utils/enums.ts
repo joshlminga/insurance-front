@@ -191,6 +191,8 @@ export const EROUTES = {
   CLAIMS: `/${EPREFIX.DASHBOARD}/claims`,
   CLAIMS_LIST: `/${EPREFIX.DASHBOARD}/claims/list`,
   CLAIMS_NEW: `/${EPREFIX.DASHBOARD}/claims/new`,
+  /** Search an issued cover, then register a claim (opened from the claims dashboard). */
+  CLAIMS_REGISTER: `/${EPREFIX.DASHBOARD}/claims/register`,
   CLAIMS_DETAIL: `/${EPREFIX.DASHBOARD}/claims/:uuid`,
   CLAIMS_SETTINGS: `/${EPREFIX.DASHBOARD}/claims/settings`,
 

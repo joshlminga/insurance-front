@@ -1,41 +1,42 @@
+import { MODULES } from '@/auth/module-keys'
 import { useBypassOrgLocation } from '@/auth/use-bypass-org-location'
+import { useCan } from '@/auth/useCan'
 import { BypassOrgLocationPicker, EmptyState, PageHeader } from '@/components/shared'
 import { buttonVariants } from '@/components/ui/button'
-import { Button, ReuseableInput } from '@/dev/core'
+import { Button } from '@/dev/core'
 import { UseApiQuery } from '@/hooks/hooks'
 import type { SubmitResponse } from '@/types/types'
 import {
   CLAIMS_API,
-  formatClaimDisplayDate,
   normalizePolicy,
   normalizePolicyHit,
   readPaginated,
+  summarizeSearchHits,
   type PolicySearchHit,
 } from '@/utils/claims'
 import { EROUTES, claimsDetailPath } from '@/utils/enums'
 import { extractErrorMessage } from '@/utils/helpers'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { Building2, List } from 'lucide-react'
+import { useMotorDocumentDownload } from '@/utils/motor-document-download'
+import { Building2, LayoutDashboard, List } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useForm } from 'react-hook-form'
-import { Link } from 'react-router-dom'
-import {
-  ClaimGrid,
-  ClaimSearchHero,
-  ClaimStatTile,
-  ClaimSurface,
-  claimFieldClass,
-  claimsPageClass,
-} from './claim-ui'
+import { Link, useSearchParams } from 'react-router-dom'
+import { ClaimSurface, claimsPageClass } from './claim-ui'
 import { CLAIMS_ORG_STORAGE_KEY } from './claims-org'
-import { claimSearchSchema, type ClaimSearchValues } from './claims-schema'
+import { rememberSearch } from './dashboard/recent-searches'
 import { ClaimRegisterForm } from './new/register-form'
+import { ClientCard } from './search/client-card'
+import { CoverTimeline } from './search/cover-timeline'
+import { OneActiveNote } from './search/one-active-note'
+import { OtherPolicies } from './search/other-policies'
+import { PolicyCard } from './search/policy-card'
+import { ResultsHero } from './search/results-hero'
 
 type Step = 'search' | 'form' | 'done'
 
 /**
- * Claims > Motor landing: search an issued cover first (email, policy, registration).
- * Super admins must pick an organization before Search runs.
+ * Claims > Motor search: find an issued cover (email, policy number, registration), review it,
+ * then register a claim. Super admins must pick an organization before Search runs.
+ * The searched term lives in the URL (?term=...), so results survive a refresh and can be shared.
  */
 export function ClaimsMotorPage() {
   const {
@@ -46,16 +47,18 @@ export function ClaimsMotorPage() {
     canFetch,
     allowedLocationIds,
   } = useBypassOrgLocation(CLAIMS_ORG_STORAGE_KEY)
+  const { canModuleAction } = useCan()
+  const canViewCertificate = canModuleAction(MODULES.DMVIC_CERTIFICATE, 'read')
 
   const [step, setStep] = useState<Step>('search')
   const [certificateId, setCertificateId] = useState<string | null>(null)
   const [registrationHint, setRegistrationHint] = useState<string | null>(null)
   const [created, setCreated] = useState<{ claimNumber: string; uuid: string | null } | null>(null)
-  const [query, setQuery] = useState<string | null>(null)
-  const searchForm = useForm<ClaimSearchValues>({
-    resolver: zodResolver(claimSearchSchema),
-    defaultValues: { term: '' },
-  })
+
+  // The search term is read from the address bar: /claims/register?term=KDP936S
+  // (the dashboard search box sends the clerk here the same way).
+  const [searchParams, setSearchParams] = useSearchParams()
+  const query = searchParams.get('term')?.trim() || null
 
   const search = UseApiQuery<SubmitResponse>({
     url: CLAIMS_API.policies,
@@ -78,6 +81,9 @@ export function ClaimsMotorPage() {
     queryOptions: { enabled: canFetch && step === 'form' && Boolean(certificateId) },
   })
 
+  // Opens the certificate PDF in a popup (same download the Motor Certificates page uses).
+  const certificateDownload = useMotorDocumentDownload((invoiceId) => `dmvic/motor/certificates/${invoiceId}`, 'Certificate')
+
   const hits = useMemo(
     () => readPaginated<unknown>(search.data, ['policies']).rows
       .map((row) => normalizePolicyHit(row))
@@ -86,49 +92,53 @@ export function ClaimsMotorPage() {
   )
   const policy = policyQuery.data ? normalizePolicy(policyQuery.data) : null
 
-  // Opens the claim start form for one cover (used by the Register button and the single-result auto-open).
+  // The API lists the cover in force first. The main card shows it; the rest go under "Other policies".
+  const primary = hits.find((hit) => hit.canRegister) ?? hits[0] ?? null
+  const others = hits.filter((hit) => hit !== primary)
+  const summary = summarizeSearchHits(hits)
+
+  // Opens the claim start form for one cover.
   const openRegisterForm = (hit: PolicySearchHit) => {
     setCertificateId(hit.certificateId)
     setRegistrationHint(hit.registration)
     setStep('form')
   }
 
-  // When a new result set arrives with exactly one cover that can take a claim, open the form directly.
-  // Compared by reference, so going Back to Search does not reopen the form.
-  const [seenResults, setSeenResults] = useState(search.data)
-  if (search.data !== seenResults) {
-    setSeenResults(search.data)
-
-    const onlyHit = hits.length === 1 ? hits[0] : null
-    if (query && onlyHit?.canRegister) {
-      openRegisterForm(onlyHit)
-    }
-  }
-
-  const onSearch = (values: ClaimSearchValues) => {
+  const runSearch = (term: string) => {
     if (!canFetch) {
       return
     }
 
-    // Always search_by=any — registration, policy number, or email in one box.
-    setQuery(values.term.trim())
+    // Always search_by=any: registration, policy number, or email in one box.
+    rememberSearch(term)
+    setSearchParams({ term })
     setStep('search')
   }
 
+  const clearSearch = () => setSearchParams({})
+
   return (
     <div className={claimsPageClass}>
-      <PageHeader
-        title="Motor claims"
-        description="Type an email, policy number, or registration — no need to choose a search type."
-        actions={[
-          {
-            icon: List,
-            label: 'View all claims',
-            variant: 'outline',
-            href: EROUTES.CLAIMS_LIST,
-          },
-        ]}
-      />
+      {step !== 'search' && (
+        <PageHeader
+          title="Log a motor claim"
+          description="Review the cover, then register the claim."
+          actions={[
+            {
+              icon: LayoutDashboard,
+              label: 'Dashboard',
+              variant: 'outline',
+              href: EROUTES.CLAIMS,
+            },
+            {
+              icon: List,
+              label: 'View all claims',
+              variant: 'outline',
+              href: EROUTES.CLAIMS_LIST,
+            },
+          ]}
+        />
+      )}
 
       {isBypass ? (
         <ClaimSurface padding="sm">
@@ -167,9 +177,8 @@ export function ClaimsMotorPage() {
                   onClick={() => {
                     setCreated(null)
                     setCertificateId(null)
-                    setQuery(null)
+                    clearSearch()
                     setStep('search')
-                    searchForm.reset({ term: '' })
                   }}
                 >
                   Register another
@@ -182,84 +191,62 @@ export function ClaimsMotorPage() {
           )}
 
           {step === 'search' && (
-            <ClaimSearchHero onSubmit={searchForm.handleSubmit(onSearch)}>
-              <div className="min-w-0 md:col-span-8">
-                <ReuseableInput
-                  control={searchForm.control}
-                  name="term"
-                  label="Find Client, Policy or Vehicle"
-                  placeholder="Enter Email, Policy Number or Vehicle Registration Number"
-                  className={claimFieldClass}
-                  required
-                />
-              </div>
-              <div className="md:col-span-4">
-                <Button
-                  type="submit"
-                  className="h-10 w-full rounded-xl"
-                  disabled={search.isFetching}
-                >
-                  {search.isFetching ? 'Searching…' : 'Search'}
-                </Button>
-              </div>
-            </ClaimSearchHero>
-          )}
+            <>
+              {/* key={query}: when the term changes from outside, the box starts again with the new term */}
+              <ResultsHero
+                key={query ?? ''}
+                query={query}
+                summary={summary}
+                isFetching={search.isFetching}
+                onSearch={runSearch}
+                onClear={clearSearch}
+              />
 
-          {step === 'search' && query && (
-            <div className="flex flex-col gap-4">
-              {search.isError && (
-                <ClaimSurface padding="sm">
-                  <p className="text-sm text-red-600">{extractErrorMessage(search.error)}</p>
-                </ClaimSurface>
-              )}
-              {!search.isFetching && !search.isError && hits.length === 0 && (
-                <ClaimSurface padding="sm">
-                  <p className="text-sm text-muted-foreground">No issued cover matched that search.</p>
-                </ClaimSurface>
-              )}
-              {hits.length > 0 && (
-                <ClaimGrid>
-                  {hits.map((hit) => (
-                    <ClaimSurface key={hit.certificateId} className="flex h-full flex-col gap-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                            Registration
-                          </p>
-                          <p className="mt-1 text-lg font-semibold">{hit.registration || '—'}</p>
-                        </div>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                            hit.canRegister
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-muted text-muted-foreground'
-                          }`}
-                        >
-                          {hit.statusLabel ?? 'Issued'}
-                        </span>
-                      </div>
-                      <ClaimGrid className="gap-2 md:grid-cols-2 xl:grid-cols-2">
-                        <ClaimStatTile label="Policy" value={hit.policyNumber} />
-                        <ClaimStatTile label="Insured" value={hit.insuredName} />
-                        <ClaimStatTile label="Insurer" value={hit.insurerName} />
-                        <ClaimStatTile label="Cover to" value={formatClaimDisplayDate(hit.coverTo)} />
-                      </ClaimGrid>
-                      {!hit.canRegister && hit.reason && (
-                        <p className="text-sm text-muted-foreground">{hit.reason}</p>
-                      )}
-                      <Button
-                        type="button"
-                        className="mt-auto w-full rounded-xl"
-                        disabled={!hit.canRegister}
-                        onClick={() => openRegisterForm(hit)}
-                      >
-                        Register
-                      </Button>
+              {query && (
+                <div className="flex flex-col gap-4">
+                  {search.isError && (
+                    <ClaimSurface padding="sm">
+                      <p className="text-sm text-red-600">{extractErrorMessage(search.error)}</p>
                     </ClaimSurface>
-                  ))}
-                </ClaimGrid>
+                  )}
+                  {search.isFetching && hits.length === 0 && !search.isError && (
+                    <ClaimSurface padding="sm">
+                      <p className="text-sm text-muted-foreground">Searching…</p>
+                    </ClaimSurface>
+                  )}
+                  {!search.isFetching && !search.isError && hits.length === 0 && (
+                    <ClaimSurface padding="sm">
+                      <p className="text-sm text-muted-foreground">No issued cover matched that search.</p>
+                    </ClaimSurface>
+                  )}
+
+                  {primary && (
+                    <>
+                      <div className="grid gap-4 lg:grid-cols-3">
+                        <div className="flex flex-col gap-4 lg:col-span-2">
+                          <PolicyCard
+                            hit={primary}
+                            canViewCertificate={canViewCertificate}
+                            isDownloading={certificateDownload.isPending}
+                            onDownloadCertificate={(invoiceId) => certificateDownload.mutate(invoiceId)}
+                            onRegister={openRegisterForm}
+                          />
+                          <OneActiveNote />
+                        </div>
+                        <ClientCard hit={primary} query={query} onSearchEmail={runSearch} />
+                      </div>
+
+                      {others.length > 0 && (
+                        <>
+                          <CoverTimeline hits={hits} />
+                          <OtherPolicies hits={others} />
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
               )}
-            </div>
+            </>
           )}
 
           {step === 'form' && (

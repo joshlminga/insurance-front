@@ -1,38 +1,51 @@
 import { useBypassOrgLocation } from '@/auth/use-bypass-org-location'
-import { BypassOrgLocationPicker, EmptyState, PageHeader } from '@/components/shared'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Button, ReusableSelect } from '@/dev/core'
-import { useDebounce } from '@/hooks'
+import { BypassOrgLocationPicker, EmptyState } from '@/components/shared'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { UseApiQuery } from '@/hooks/hooks'
-import type { SubmitResponse, TFilterOptions, TPaginationFilters } from '@/types/types'
+import type { SubmitResponse } from '@/types/types'
 import {
-  CLAIM_STATUS_FILTERS,
   CLAIMS_API,
-  formatClaimDisplayDate,
-  normalizeClaimRow,
+  normalizeClaimTypes,
+  normalizeClaimsListSummary,
+  normalizeDashboardClaimRow,
+  normalizeHandlers,
   readPaginated,
+  type ClaimQuickView,
+  type DashboardClaimRow,
 } from '@/utils/claims'
-import { FILTEROPTIONS, ReusableReducer } from '@/utils/constatnts'
-import { EROUTES, claimsDetailPath } from '@/utils/enums'
-import { Building2, Plus } from 'lucide-react'
-import { useReducer } from 'react'
-import { useForm } from 'react-hook-form'
-import { Link } from 'react-router-dom'
-import {
-  ClaimGrid,
-  ClaimStatTile,
-  ClaimSurface,
-  ClaimTatBadge,
-  claimsPageClass,
-} from '../claim-ui'
+import { EROUTES } from '@/utils/enums'
+import { extractErrorMessage } from '@/utils/helpers'
+import { keepPreviousData } from '@tanstack/react-query'
+import { Building2, FileSearch, LayoutDashboard, Plus } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { ClaimSurface, claimsPageClass } from '../claim-ui'
 import { CLAIMS_ORG_STORAGE_KEY } from '../claims-org'
-
-type ClaimFilters = TPaginationFilters & TFilterOptions & { status?: string }
+import { ListCards } from './list-cards'
+import { ListFilterBar } from './list-filter-bar'
+import {
+  DEFAULT_FILTERS,
+  PAGE_SIZE,
+  activeQuickView,
+  readFilters,
+  toApiParams,
+  writeFilters,
+  type ListFilters,
+} from './list-filters'
+import { ListHero } from './list-hero'
+import { ListPagination } from './list-pagination'
+import { ListQuickViews } from './list-quick-views'
+import { ListStageStepper } from './list-stage-stepper'
+import { ListTable } from './list-table'
 
 /**
- * Browse existing claims as a card grid (not a dense table).
- * Motor landing is search-first at /claims; this page is "View all claims".
+ * All claims.
+ *
+ * The filters live in the page URL (see list-filters.ts), so this page has no filter state of its own:
+ * it reads the URL, asks the API, and draws the pieces. Changing a filter just rewrites the URL.
+ *
+ * One API call (GET claims?summary=1&...) returns both the rows and the summary numbers
+ * (hero, quick-view counts, stage counts, insurer list). Loss types and handlers come from two small calls.
  */
 export function ClaimsListPage() {
   const {
@@ -44,59 +57,88 @@ export function ClaimsListPage() {
     allowedLocationIds,
   } = useBypassOrgLocation(CLAIMS_ORG_STORAGE_KEY)
 
-  const [filter, optionsDispatcher] = useReducer(
-    ReusableReducer<ClaimFilters>,
-    { ...FILTEROPTIONS, page: 1, pageSize: 15, status: 'all' },
-  )
-  const optionsDispatcherDebounce = useDebounce({
-    debounceCallback: optionsDispatcher,
-  })
+  // useSearchParams = read and write the ?a=1&b=2 part of the URL.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const filters = readFilters(searchParams)
 
-  const statusForm = useForm<{ status: string }>({
-    defaultValues: { status: 'all' },
-  })
-  const status = statusForm.watch('status')
+  /** Apply some changes on top of the current filters. Any change except paging goes back to page 1. */
+  const update = (changes: Partial<ListFilters>) => {
+    setSearchParams(writeFilters({ ...filters, page: 1, ...changes }), { replace: 'q' in changes })
+  }
+  const clearFilters = () => {
+    setSearchParams(writeFilters({ ...DEFAULT_FILTERS, view: filters.view, sort: filters.sort }))
+  }
 
-  const { data, isLoading, isError } = UseApiQuery<SubmitResponse>({
+  const requestConfig = orgContextHeaders ? { headers: orgContextHeaders } : undefined
+  const apiParams = toApiParams(filters)
+
+  const claimsQuery = UseApiQuery<SubmitResponse>({
     url: CLAIMS_API.claims,
-    queryKey: ['claims', filter, status, selectedLocationId || null],
-    params: {
-      page: filter.page,
-      per_page: filter.pageSize,
-      q: filter.term || undefined,
-      status: status === 'all' ? undefined : status,
-    },
-    config: orgContextHeaders ? { headers: orgContextHeaders } : undefined,
+    queryKey: ['claims/list', apiParams, selectedLocationId || null],
+    params: apiParams,
+    config: requestConfig,
+    // Keep showing the old page while the next one loads, so the screen does not flash.
+    queryOptions: { enabled: canFetch, placeholderData: keepPreviousData },
+  })
+  const typesQuery = UseApiQuery<SubmitResponse>({
+    url: CLAIMS_API.types,
+    queryKey: ['claims/types', selectedLocationId || null],
+    config: requestConfig,
+    queryOptions: { enabled: canFetch },
+  })
+  const handlersQuery = UseApiQuery<SubmitResponse>({
+    url: CLAIMS_API.handlers,
+    queryKey: ['claims/handlers', selectedLocationId || null],
+    config: requestConfig,
     queryOptions: { enabled: canFetch },
   })
 
-  const { rows, pagination } = readPaginated<unknown>(data, ['claims'])
+  const summary = normalizeClaimsListSummary(claimsQuery.data)
+  const { rows, pagination } = readPaginated<unknown>(claimsQuery.data, ['claims'])
   const claims = rows
-    .map((row) => normalizeClaimRow(row))
-    .filter((row): row is NonNullable<typeof row> => row != null)
+    .map((row) => normalizeDashboardClaimRow(row))
+    .filter((row): row is DashboardClaimRow => row != null)
 
-  const currentPage = pagination.current_page ?? filter.page
-  const lastPage = pagination.last_page ?? 1
+  const total = pagination.total ?? claims.length
+  const stage = summary?.stages.find((item) => item.key === filters.stage)
+
+  const onQuickView = (view: ClaimQuickView) => {
+    // "All open" = clear the quick view and show every open claim again.
+    if (view === 'all_open') {
+      update({ quick: '', status: 'open' })
+    } else {
+      update({ quick: filters.quick === view ? '' : view })
+    }
+  }
+
+  // "Docs pending" -> "Docs <red>pending</red>" like the mock.
+  const heading = stage?.label ?? (filters.status === 'open' ? 'Open claims' : 'Claims')
+  const headingWords = heading.split(' ')
+  const headingLast = headingWords.pop()
 
   return (
     <div className={claimsPageClass}>
-      <PageHeader
-        title="All claims"
-        description="Browse registered motor claims for this organization."
-        actions={[
-          {
-            label: 'Motor search',
-            variant: 'outline',
-            href: EROUTES.CLAIMS,
-          },
-          {
-            icon: Plus,
-            label: 'New Claim',
-            variant: 'default',
-            href: EROUTES.CLAIMS,
-          },
-        ]}
-      />
+      <title>All claims - Admin</title>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 px-2 pt-1">
+        <p className="text-sm text-muted-foreground">
+          Dashboard / Claims / <span className="font-semibold text-foreground">All claims</span>
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" className="rounded-full">
+            <Link to={EROUTES.CLAIMS}>
+              <LayoutDashboard className="size-4" />
+              Dashboard
+            </Link>
+          </Button>
+          <Button asChild className="rounded-full bg-[#C20C0C] hover:bg-[#C20C0C]/90">
+            <Link to={EROUTES.CLAIMS_REGISTER}>
+              <Plus className="size-4" />
+              New claim
+            </Link>
+          </Button>
+        </div>
+      </div>
 
       {isBypass ? (
         <ClaimSurface padding="sm">
@@ -117,113 +159,72 @@ export function ClaimsListPage() {
         />
       ) : (
         <>
-          {/* Top filter card: search + status */}
-          <ClaimSurface padding="sm">
-            <div className="flex flex-col gap-4 md:flex-row md:items-end">
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <Label htmlFor="claims-list-search">Search</Label>
-                <Input
-                  id="claims-list-search"
-                  className="h-10 rounded-xl"
-                  placeholder="Claim number, registration, or policy"
-                  defaultValue={filter.term ?? ''}
-                  onChange={(event) => {
-                    optionsDispatcherDebounce({
-                      payload: { term: event.target.value, page: 1 },
-                      type: 'term',
-                    })
-                  }}
-                />
-              </div>
-              <div className="w-full md:w-64">
-                <ReusableSelect
-                  control={statusForm.control}
-                  name="status"
-                  label="Status"
-                  options={CLAIM_STATUS_FILTERS.map((option) => ({ ...option }))}
-                />
-              </div>
-            </div>
-          </ClaimSurface>
+          <ListHero hero={summary?.hero ?? null} />
 
-          {isError && (
-            <p className="text-sm text-red-600">
-              Could not load claims. Check that you have claims access.
-            </p>
-          )}
+          <ListFilterBar
+            filters={filters}
+            onChange={update}
+            onClear={clearFilters}
+            claimTypes={normalizeClaimTypes(typesQuery.data).map((type) => ({ value: type.id, label: type.name }))}
+            handlers={normalizeHandlers(handlersQuery.data).map((handler) => ({ value: handler.id, label: handler.name }))}
+            insurers={(summary?.insurers ?? []).map((insurer) => ({ value: insurer.id, label: insurer.name }))}
+          />
 
-          {isLoading && (
-            <p className="text-sm text-muted-foreground">Loading claims…</p>
-          )}
+          <ListQuickViews
+            counts={summary?.quickViews ?? null}
+            active={activeQuickView(filters)}
+            onSelect={onQuickView}
+            sort={filters.sort}
+            onSortChange={(sort) => update({ sort })}
+          />
 
-          {!isLoading && claims.length === 0 && (
+          <ListStageStepper
+            stages={summary?.stages ?? null}
+            selected={filters.stage}
+            onSelect={(next) => update({ stage: next })}
+          />
+
+          <div className="flex items-baseline gap-2 px-1 pt-1">
+            <h3 className="text-xl font-bold">
+              {headingWords.join(' ')} <span className="text-[#C20C0C]">{headingLast}</span>
+            </h3>
+            <span className="text-sm text-muted-foreground">
+              · {total} {total === 1 ? 'claim' : 'claims'}
+            </span>
+          </div>
+
+          {claimsQuery.isError ? (
             <ClaimSurface padding="sm">
-              <p className="text-sm text-muted-foreground">No claims match this filter.</p>
+              <p className="text-sm text-red-600">{extractErrorMessage(claimsQuery.error)}</p>
             </ClaimSurface>
-          )}
-
-          {claims.length > 0 && (
-            <ClaimGrid>
-              {claims.map((claim) => (
-                <Link
-                  key={claim.uuid}
-                  to={claimsDetailPath(claim.uuid)}
-                  className="block h-full transition-opacity hover:opacity-90"
-                >
-                  <ClaimSurface className="flex h-full flex-col gap-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                          Claim
-                        </p>
-                        <p className="mt-0.5 text-lg font-semibold">{claim.claim_number}</p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold text-foreground">
-                          {claim.status_label}
-                        </span>
-                        <ClaimTatBadge badge={claim.tat_badge} />
-                      </div>
-                    </div>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      <ClaimStatTile label="Registration" value={claim.registration_number} />
-                      <ClaimStatTile label="Policy" value={claim.policy_number} />
-                      <ClaimStatTile label="Loss date" value={formatClaimDisplayDate(claim.loss_date)} />
-                      <ClaimStatTile label="Due" value={formatClaimDisplayDate(claim.tat_due_date)} />
-                    </div>
-                  </ClaimSurface>
-                </Link>
+          ) : claimsQuery.isPending ? (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {[0, 1, 2, 3, 4, 5].map((index) => (
+                <Skeleton key={index} className="h-52 rounded-2xl" />
               ))}
-            </ClaimGrid>
+            </div>
+          ) : claims.length === 0 ? (
+            <EmptyState
+              icon={FileSearch}
+              title="No claims match these filters"
+              description="Try a different stage or clear the filters."
+            />
+          ) : filters.view === 'grid' ? (
+            <ListCards claims={claims} />
+          ) : (
+            <ListTable claims={claims} />
           )}
 
-          {/* Simple pagination — same filter state the old table used */}
-          {lastPage > 1 && (
-            <ClaimSurface padding="sm" className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm text-muted-foreground">
-                Page {currentPage} of {lastPage}
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="rounded-xl"
-                  disabled={currentPage <= 1}
-                  onClick={() => optionsDispatcher({ payload: { page: currentPage - 1 }, type: 'page' })}
-                >
-                  Previous
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="rounded-xl"
-                  disabled={currentPage >= lastPage}
-                  onClick={() => optionsDispatcher({ payload: { page: currentPage + 1 }, type: 'page' })}
-                >
-                  Next
-                </Button>
-              </div>
-            </ClaimSurface>
+          {!claimsQuery.isError && (
+            <ListPagination
+              page={pagination.current_page ?? filters.page}
+              lastPage={pagination.last_page ?? 1}
+              pageSize={PAGE_SIZE[filters.view]}
+              total={total}
+              shown={claims.length}
+              scope={stage ? stage.label : filters.status === 'open' ? 'all open claims' : 'all claims'}
+              onPage={(page) => update({ page })}
+            />
           )}
         </>
       )}

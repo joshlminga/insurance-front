@@ -15,6 +15,7 @@ export const CLAIMS_API = {
   types: 'claims/types',
   handlers: 'claims/handlers',
   claims: 'claims',
+  dashboard: 'claims/dashboard',
   claim: (uuid: string) => `claims/${uuid}`,
   status: (uuid: string) => `claims/${uuid}/status`,
   recheck: (uuid: string) => `claims/${uuid}/recheck`,
@@ -166,14 +167,51 @@ export type PolicySnapshot = {
 /** Matches config/claims.php dates.min_gap_days — notification must be this many days after loss. */
 export const CLAIM_NOTIFICATION_GAP_DAYS = 1
 
+/** Premium payment summary shown on a search hit ("Premium fully paid"). */
+export type PolicyPremium = {
+  /** unpaid | partial | paid */
+  status: string
+  label: string | null
+  paidCount: number
+  totalCount: number
+  paidAmount: number | null
+  totalAmount: number | null
+  currency: string
+}
+
+/** Claim history of the vehicle on a search hit. */
+export type PolicyClaimHistory = {
+  total: number
+  open: number
+  lastStatus: string | null
+  lastStatusLabel: string | null
+}
+
 export type PolicySearchHit = {
   certificateId: string
+  /** Needed for the certificate PDF download (the endpoint is keyed by invoice). */
+  invoiceId: string | null
+  purchaseId: string | null
   registration: string | null
   policyNumber: string | null
   certificateNumber: string | null
   insuredName: string | null
+  insuredEmail: string | null
   insurerName: string | null
+  coverFrom: string | null
   coverTo: string | null
+  /** Raw cover status: active, pending, expired, overlaps, cancelled, inactive. */
+  status: string | null
+  /** Set on an overlapping cover: the certificate that is actually in force. */
+  winnerCertificateId: string | null
+  vehicleId: string | null
+  vehicleYear: number | null
+  coverType: string | null
+  vehicleClass: string | null
+  sumInsured: number | null
+  premium: PolicyPremium | null
+  policiesOnRecord: number
+  claims: PolicyClaimHistory
   vehicles: PolicyVehicle[]
   /** True when this cover is the one in force for its vehicle today and can take a claim. */
   canRegister: boolean
@@ -276,6 +314,8 @@ export type EmailPreview = {
 
 type JsonBody = {
   data?: unknown
+  /** Extra numbers some list endpoints send next to `data` (claims list with summary=1). */
+  summary?: unknown
   pagination?: ClaimsPagination
   message?: unknown
   requires_confirmation?: unknown
@@ -804,16 +844,47 @@ export function normalizePolicyHit(raw: unknown): PolicySearchHit | null {
   if (!certificateId) return null
   const vehicles = readVehicles(raw)
   const preselected = vehicles.find((vehicle) => vehicle.preselected)
+  const premium = childRecord(raw, 'premium')
+  const claims = childRecord(raw, 'claims')
   return {
     certificateId,
+    invoiceId: pickString(raw, ['invoice_id']),
+    purchaseId: pickString(raw, ['purchase_id']),
     registration: preselected?.registrationNumber
       ?? vehicles[0]?.registrationNumber
       ?? pickString(raw, ['registration_number', 'registration']),
     policyNumber: pickString(raw, ['policy_number']),
     certificateNumber: pickString(raw, ['certificate_number']),
     insuredName: personName(raw, ['insured_name', 'customer_name', 'customer']),
+    insuredEmail: pickString(raw, ['insured_email']),
     insurerName: personName(raw, ['insurer_name', 'insurer']),
+    coverFrom: dateOnly(pickString(raw, ['cover_from', 'issued_date'])),
     coverTo: dateOnly(pickString(raw, ['cover_to', 'expiry_date'])),
+    status: pickString(raw, ['status']),
+    winnerCertificateId: pickString(raw, ['winner_certificate_id']),
+    vehicleId: pickString(raw, ['vehicle_id']),
+    vehicleYear: pickNumber(raw, ['vehicle_year']),
+    coverType: pickString(raw, ['cover_type']),
+    vehicleClass: pickString(raw, ['vehicle_class']),
+    sumInsured: pickNumber(raw, ['sum_insured']),
+    premium: premium
+      ? {
+          status: pickString(premium, ['status']) ?? 'unpaid',
+          label: pickString(premium, ['label']),
+          paidCount: numberOr(premium, ['paid_count']),
+          totalCount: numberOr(premium, ['total_count']),
+          paidAmount: pickNumber(premium, ['paid_amount']),
+          totalAmount: pickNumber(premium, ['total_amount']),
+          currency: pickString(premium, ['currency']) ?? 'KES',
+        }
+      : null,
+    policiesOnRecord: numberOr(raw, ['policies_on_record'], 1),
+    claims: {
+      total: numberOr(claims, ['total']),
+      open: numberOr(claims, ['open']),
+      lastStatus: pickString(claims, ['last_status']),
+      lastStatusLabel: pickString(claims, ['last_status_label']),
+    },
     vehicles,
     canRegister: pickBool(raw, ['can_register']),
     statusLabel: pickString(raw, ['status_label']),
@@ -1017,6 +1088,15 @@ export function normalizeClaimDetail(body: JsonBody | null | undefined): ClaimDe
   }
 }
 
+/** Staff who can handle claims (GET claims/handlers). Used by the Handler filter. */
+export function normalizeHandlers(body: JsonBody | null | undefined): { id: string; name: string }[] {
+  const { rows } = readPaginated<unknown>(body, ['handlers'])
+  return rows.filter(isRecord).map((row) => ({
+    id: pickString(row, ['id']) ?? '',
+    name: pickString(row, ['name']) ?? 'Handler',
+  })).filter((row) => row.id)
+}
+
 export function normalizeClaimTypes(body: JsonBody | null | undefined): ClaimTypeOption[] {
   const { rows } = readPaginated<unknown>(body, ['types', 'claim_types'])
   return rows.filter(isRecord).map((row) => ({
@@ -1147,4 +1227,462 @@ export function formatClaimAmount(value: string | null | undefined): string {
   const amount = Number(value)
   if (!Number.isFinite(amount)) return value
   return amount.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+// ---------------------------------------------------------------------------
+// Claims dashboard (GET claims/dashboard)
+// ---------------------------------------------------------------------------
+
+/** Pipeline stages, in the order the API sends them. Matches ClaimDashboardService::STAGES. */
+export type DashboardStageKey =
+  | 'registration_hold'
+  | 'claim_notified'
+  | 'document_pending'
+  | 'submitted_to_insurer'
+  | 'approved'
+
+export type DashboardStage = {
+  key: DashboardStageKey
+  label: string
+  count: number
+  overdue: number
+  amount: number
+}
+
+export type DashboardAttentionSeverity = 'critical' | 'warning' | 'info'
+
+/** One row of "Needs attention". `filter` is the query string to open the claims table with. */
+export type DashboardAttention = {
+  key: string
+  severity: DashboardAttentionSeverity
+  title: string
+  detail: string
+  count: number
+  actionLabel: string
+  /** 'claims' filters the table on this page; 'settings' opens the claims settings screen. */
+  target: 'claims' | 'settings'
+  filter: Record<string, string> | null
+}
+
+export type DashboardWeek = { weekStart: string; count: number; amount: number }
+
+export type ClaimsDashboard = {
+  currency: string
+  header: { open: number; dueThisWeek: number; myQueue: number }
+  openClaims: { count: number; newThisWeek: number; insurers: number }
+  exposure: {
+    amount: number
+    largest: { claimNumber: string; registration: string | null; amount: number } | null
+  }
+  overdue: { pastSla: number; dueSoon: number; dueSoonDays: number }
+  settlement: { averageDays: number | null; targetDays: number | null; settledCount: number }
+  weekly: DashboardWeek[]
+  pipeline: DashboardStage[]
+  attention: DashboardAttention[]
+  byLossType: { label: string; count: number }[]
+}
+
+function numberOr(record: Record<string, unknown> | null, keys: string[], fallback = 0): number {
+  return pickNumber(record, keys) ?? fallback
+}
+
+function childRecord(record: Record<string, unknown> | null, key: string): Record<string, unknown> | null {
+  const value = record?.[key]
+  return isRecord(value) ? value : null
+}
+
+function recordList(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.filter(isRecord) : []
+}
+
+/** Turns the API body into camelCase types the page can use. Missing values become 0 / null / []. */
+export function normalizeClaimsDashboard(body: JsonBody | null | undefined): ClaimsDashboard | null {
+  const data = readRecord(body, [])
+  if (!data) return null
+
+  const header = childRecord(data, 'header')
+  const kpis = childRecord(data, 'kpis')
+  const openClaims = childRecord(kpis, 'open_claims')
+  const exposure = childRecord(kpis, 'exposure')
+  const largest = childRecord(exposure, 'largest')
+  const overdue = childRecord(kpis, 'overdue')
+  const settlement = childRecord(kpis, 'settlement')
+
+  return {
+    currency: pickString(data, ['currency']) ?? 'KES',
+    header: {
+      open: numberOr(header, ['open']),
+      dueThisWeek: numberOr(header, ['due_this_week']),
+      myQueue: numberOr(header, ['my_queue']),
+    },
+    openClaims: {
+      count: numberOr(openClaims, ['count']),
+      newThisWeek: numberOr(openClaims, ['new_this_week']),
+      insurers: numberOr(openClaims, ['insurers']),
+    },
+    exposure: {
+      amount: numberOr(exposure, ['amount']),
+      largest: largest
+        ? {
+            claimNumber: pickString(largest, ['claim_number']) ?? '—',
+            registration: pickString(largest, ['registration_number']),
+            amount: numberOr(largest, ['amount']),
+          }
+        : null,
+    },
+    overdue: {
+      pastSla: numberOr(overdue, ['past_sla']),
+      dueSoon: numberOr(overdue, ['due_soon']),
+      dueSoonDays: numberOr(overdue, ['due_soon_days'], TAT_WARNING_DAYS),
+    },
+    settlement: {
+      averageDays: pickNumber(settlement, ['average_days']),
+      targetDays: pickNumber(settlement, ['target_days']),
+      settledCount: numberOr(settlement, ['settled_count']),
+    },
+    weekly: recordList(data.weekly).map((week) => ({
+      weekStart: pickString(week, ['week_start']) ?? '',
+      count: numberOr(week, ['count']),
+      amount: numberOr(week, ['amount']),
+    })),
+    pipeline: recordList(data.pipeline).map((stage) => ({
+      key: (pickString(stage, ['key']) ?? 'claim_notified') as DashboardStageKey,
+      label: pickString(stage, ['label']) ?? '',
+      count: numberOr(stage, ['count']),
+      overdue: numberOr(stage, ['overdue']),
+      amount: numberOr(stage, ['amount']),
+    })),
+    attention: recordList(data.attention).map((item) => {
+      const action = childRecord(item, 'action')
+      const filter = childRecord(action, 'filter')
+      const severity = pickString(item, ['severity'])
+      return {
+        key: pickString(item, ['key']) ?? '',
+        severity: severity === 'critical' || severity === 'warning' ? severity : 'info',
+        title: pickString(item, ['title']) ?? '',
+        detail: pickString(item, ['detail']) ?? '',
+        count: numberOr(item, ['count']),
+        actionLabel: pickString(action, ['label']) ?? 'Open',
+        target: pickString(action, ['target']) === 'settings' ? 'settings' : 'claims',
+        filter: filter
+          ? Object.fromEntries(Object.entries(filter).map(([key, value]) => [key, String(value)]))
+          : null,
+      }
+    }),
+    byLossType: recordList(data.by_loss_type).map((slice) => ({
+      label: pickString(slice, ['label']) ?? 'Other',
+      count: numberOr(slice, ['count']),
+    })),
+  }
+}
+
+/** The extra fields the dashboard table shows on top of a normal claim row. */
+export type DashboardClaimRow = ClaimListRow & {
+  claimType: string | null
+  /** Claimed amount (the "estimated loss" column). */
+  estLoss: number | null
+  currency: string
+  insurerName: string | null
+  documentsReceived: number
+  documentsTotal: number
+  /** Days until the due date. Negative = days late. null when there is no due date. */
+  daysRemaining: number | null
+}
+
+export function normalizeDashboardClaimRow(raw: unknown): DashboardClaimRow | null {
+  const row = normalizeClaimRow(raw)
+  if (!row || !isRecord(raw)) return null
+  const documents = childRecord(raw, 'documents')
+  const tat = childRecord(raw, 'tat')
+  return {
+    ...row,
+    claimType: pickString(raw, ['claim_type']),
+    estLoss: pickNumber(raw, ['claimed_amount']),
+    currency: pickString(raw, ['currency']) ?? 'KES',
+    insurerName: pickString(raw, ['insurer_name']),
+    documentsReceived: numberOr(documents, ['received']),
+    documentsTotal: numberOr(documents, ['total']),
+    daysRemaining: pickNumber(tat, ['days_remaining']),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// All claims list summary (GET claims?summary=1 -> body.summary)
+// ---------------------------------------------------------------------------
+
+export type ClaimQuickView = 'all_open' | 'mine' | 'overdue' | 'due_this_week' | 'over_1m'
+
+export type ClaimsListSummary = {
+  hero: {
+    organizationName: string | null
+    open: number
+    exposure: number
+    overdue: number
+    closed30d: number
+    currency: string
+  }
+  /** How many open claims each quick view would show (ignores the other filters). */
+  quickViews: Record<ClaimQuickView, number>
+  /** Counts per stage, respecting every filter except stage and status. */
+  stages: DashboardStage[]
+  insurers: { id: string; name: string }[]
+}
+
+export function normalizeClaimsListSummary(body: JsonBody | null | undefined): ClaimsListSummary | null {
+  const summary = isRecord(body?.summary) ? body.summary : null
+  if (!summary) return null
+
+  const hero = childRecord(summary, 'hero')
+  const quick = childRecord(summary, 'quick_views')
+  const filters = childRecord(summary, 'filters')
+
+  return {
+    hero: {
+      organizationName: pickString(hero, ['organization_name']),
+      open: numberOr(hero, ['open']),
+      exposure: numberOr(hero, ['exposure']),
+      overdue: numberOr(hero, ['overdue']),
+      closed30d: numberOr(hero, ['closed_30d']),
+      currency: pickString(hero, ['currency']) ?? 'KES',
+    },
+    quickViews: {
+      all_open: numberOr(quick, ['all_open']),
+      mine: numberOr(quick, ['mine']),
+      overdue: numberOr(quick, ['overdue']),
+      due_this_week: numberOr(quick, ['due_this_week']),
+      over_1m: numberOr(quick, ['over_1m']),
+    },
+    stages: recordList(summary.stages).map((stage) => ({
+      key: (pickString(stage, ['key']) ?? 'claim_notified') as DashboardStageKey,
+      label: pickString(stage, ['label']) ?? '',
+      count: numberOr(stage, ['count']),
+      overdue: numberOr(stage, ['overdue']),
+      amount: numberOr(stage, ['amount']),
+    })),
+    insurers: recordList(filters?.insurers).map((insurer) => ({
+      id: pickString(insurer, ['id']) ?? '',
+      name: pickString(insurer, ['name']) ?? 'Insurer',
+    })).filter((insurer) => insurer.id),
+  }
+}
+
+/** "KES 2,000,000" — whole shillings, grouped with commas. */
+export function formatKes(value: number | null | undefined, currency = 'KES'): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  return `${currency} ${Math.round(value).toLocaleString('en-KE')}`
+}
+
+/** Short form for big numbers: 38400000 -> "38.4M", 3450000 -> "3.45M", 9200 -> "9.2K". */
+export function formatCompactAmount(value: number): string {
+  const abs = Math.abs(value)
+  const trim = (n: number, digits: number) => String(Number(n.toFixed(digits)))
+  if (abs >= 1_000_000_000) return `${trim(value / 1_000_000_000, 1)}B`
+  if (abs >= 1_000_000) return `${trim(value / 1_000_000, abs >= 10_000_000 ? 1 : 2)}M`
+  if (abs >= 1_000) return `${trim(value / 1_000, 1)}K`
+  return String(Math.round(value))
+}
+
+export type SearchTermKind = 'email' | 'registration' | 'policy'
+
+export const SEARCH_TERM_LABELS: Record<SearchTermKind, string> = {
+  email: 'email',
+  registration: 'vehicle registration',
+  policy: 'policy number',
+}
+
+/**
+ * Guesses what the clerk typed, only to show the "Detected: ..." chip.
+ * The API still searches all three at once (search_by=any), so a wrong guess is harmless.
+ */
+export function detectSearchTerm(raw: string): SearchTermKind | null {
+  const term = raw.trim()
+  if (!term) return null
+  if (term.includes('@')) return 'email'
+  // Kenyan plates: 2-3 letters, 3-4 digits, optional letter (KDP 936S, GK 123A).
+  if (/^[A-Z]{2,3}\d{3,4}[A-Z]?$/.test(normalizeRegistration(term))) return 'registration'
+  // Anything else with a digit looks like a policy / certificate / quote number.
+  if (/\d/.test(term) && term.length >= 4) return 'policy'
+  return null
+}
+
+// ---------------------------------------------------------------------------
+// Search results helpers (pure functions, easy to unit test)
+// ---------------------------------------------------------------------------
+
+const MS_PER_DAY = 86_400_000
+const MONTH_ABBREVIATIONS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** "2026-12-31" -> number of whole days since 1970-01-01 (UTC), so dates can be subtracted safely. */
+function dayNumber(isoDate: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate)
+  if (!match) return null
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / MS_PER_DAY
+}
+
+/** "2026-12-31" -> "31 Dec 2026". Empty or bad input gives "—". */
+export function formatDayMonthYear(isoDate: string | null | undefined): string {
+  const match = isoDate ? /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate) : null
+  if (!match) return '—'
+  return `${match[3]} ${MONTH_ABBREVIATIONS[Number(match[2]) - 1]} ${match[1]}`
+}
+
+export type CoverProgress = {
+  /** Length of the cover in days, both ends counted. */
+  totalDays: number
+  /** Which day of the cover today is (1 = first day). Clamped to 1..totalDays. */
+  currentDay: number
+  /** Days until the cover ends. 0 on the last day, negative once ended. */
+  daysLeft: number
+  /** 0-100, for the progress bar. */
+  percent: number
+}
+
+/** How far into the cover period today is: "Day 336 of 364", "28 days left". */
+export function coverProgress(
+  from: string | null | undefined,
+  to: string | null | undefined,
+  today = todayInNairobi(),
+): CoverProgress | null {
+  const start = from ? dayNumber(from) : null
+  const end = to ? dayNumber(to) : null
+  const now = dayNumber(today)
+  if (start === null || end === null || now === null || end < start) return null
+
+  const totalDays = end - start + 1
+  const currentDay = Math.min(Math.max(now - start + 1, 1), totalDays)
+  return {
+    totalDays,
+    currentDay,
+    daysLeft: end - now,
+    percent: Math.round((currentDay / totalDays) * 100),
+  }
+}
+
+export type CoverState = 'active' | 'upcoming' | 'expired' | 'overlaps' | 'cancelled' | 'inactive'
+
+/** Turns the API status on a search hit into one of the states the cards and timeline draw. */
+export function coverStateOf(hit: Pick<PolicySearchHit, 'canRegister' | 'status'>): CoverState {
+  if (hit.canRegister) return 'active'
+  switch (hit.status) {
+    case 'pending':
+      return 'upcoming'
+    case 'overlaps':
+      return 'overlaps'
+    case 'cancelled':
+      return 'cancelled'
+    case 'inactive':
+      return 'inactive'
+    case 'active':
+      return 'active'
+    default:
+      return 'expired'
+  }
+}
+
+/** One-line reason shown on the "Other policies" list: "Cover starts 31 Dec 2026". */
+export function coverStateNote(hit: PolicySearchHit): string {
+  switch (coverStateOf(hit)) {
+    case 'upcoming':
+      return `Cover starts ${formatDayMonthYear(hit.coverFrom)}`
+    case 'expired':
+      return `Cover ended ${formatDayMonthYear(hit.coverTo)}`
+    case 'overlaps':
+      return hit.reason ?? 'Overlaps the cover in force'
+    case 'cancelled':
+      return 'Cover was cancelled'
+    case 'inactive':
+      return 'Cover is not active'
+    default:
+      return 'Cover is active'
+  }
+}
+
+/** The vehicle this hit is about: the one on the displayed cover, else the first. */
+export function hitVehicle(hit: PolicySearchHit): PolicyVehicle | null {
+  return hit.vehicles.find((vehicle) => vehicle.certificateId === hit.certificateId)
+    ?? hit.vehicles.find((vehicle) => vehicle.preselected)
+    ?? hit.vehicles[0]
+    ?? null
+}
+
+export type SearchResultsSummary = {
+  found: number
+  /** Covers that can take a claim today. */
+  activeToday: number
+  /** Open claims across the distinct vehicles found (a vehicle shared by several covers counts once). */
+  openClaims: number
+}
+
+export function summarizeSearchHits(hits: PolicySearchHit[]): SearchResultsSummary {
+  const openByVehicle = new Map<string, number>()
+  for (const hit of hits) {
+    openByVehicle.set(hit.vehicleId ?? `cover:${hit.certificateId}`, hit.claims.open)
+  }
+  return {
+    found: hits.length,
+    activeToday: hits.filter((hit) => hit.canRegister).length,
+    openClaims: [...openByVehicle.values()].reduce((sum, open) => sum + open, 0),
+  }
+}
+
+export type TimelineBar = {
+  certificateId: string
+  label: string
+  state: CoverState
+  /** Position and width as percentages of the timeline, ready for CSS. */
+  leftPercent: number
+  widthPercent: number
+}
+
+export type CoverTimeline = {
+  months: { label: string; leftPercent: number }[]
+  todayPercent: number
+  bars: TimelineBar[]
+}
+
+/** First day of the month (UTC day number) for a day number. */
+function monthStart(day: number, offsetMonths = 0): number {
+  const date = new Date(day * MS_PER_DAY)
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offsetMonths, 1) / MS_PER_DAY
+}
+
+/**
+ * Lays the covers out on a month axis. The axis starts at the first month with a cover (or today)
+ * and ends after the last one. Returns null when no hit has usable dates.
+ */
+export function buildCoverTimeline(hits: PolicySearchHit[], today = todayInNairobi()): CoverTimeline | null {
+  const todayDay = dayNumber(today)
+  const dated = hits.flatMap((hit) => {
+    const start = hit.coverFrom ? dayNumber(hit.coverFrom) : null
+    const end = hit.coverTo ? dayNumber(hit.coverTo) : null
+    return start !== null && end !== null && end >= start ? [{ hit, start, end }] : []
+  })
+  if (todayDay === null || dated.length === 0) return null
+
+  const first = Math.min(todayDay, ...dated.map((row) => row.start))
+  const last = Math.max(todayDay, ...dated.map((row) => row.end))
+  const axisStart = monthStart(first)
+  const axisEnd = monthStart(last, 1)
+  const span = axisEnd - axisStart
+  const percentOf = (day: number) => ((day - axisStart) / span) * 100
+
+  const months: CoverTimeline['months'] = []
+  for (let cursor = axisStart; cursor < axisEnd; cursor = monthStart(cursor, 1)) {
+    months.push({
+      label: MONTH_ABBREVIATIONS[new Date(cursor * MS_PER_DAY).getUTCMonth()],
+      leftPercent: percentOf(cursor),
+    })
+  }
+
+  return {
+    months,
+    todayPercent: percentOf(todayDay),
+    bars: dated.map(({ hit, start, end }) => ({
+      certificateId: hit.certificateId,
+      label: hit.policyNumber ?? hit.certificateNumber ?? `Cover ${hit.certificateId}`,
+      state: coverStateOf(hit),
+      leftPercent: percentOf(start),
+      widthPercent: ((end - start + 1) / span) * 100,
+    })),
+  }
 }

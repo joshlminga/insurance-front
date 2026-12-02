@@ -191,3 +191,16 @@ export const claimFieldClass =
 
 /** Soft page wash behind claims screens (neutral near-white). */
 export const claimsPageClass = 'flex flex-col gap-5 rounded-3xl bg-muted/30 p-1 sm:p-2'
+
+/**
+ * Dark banner used at the top of the claims dashboard and the All claims page.
+ * Children go inside; the soft red glow in the corner is part of the shell.
+ */
+export function ClaimHeroShell({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <section className={cn('relative overflow-hidden rounded-3xl bg-[#0d1220] p-6 text-white shadow-sm md:p-8', className)}>
+      <div className="pointer-events-none absolute -right-24 -top-24 size-80 rounded-full bg-[#C20C0C]/40 blur-3xl" />
+      <div className="relative">{children}</div>
+    </section>
+  )
+}

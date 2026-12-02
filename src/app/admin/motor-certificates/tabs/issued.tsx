@@ -26,6 +26,7 @@ import { extractErrorMessage } from '@/utils/helpers'
 import { ShowToast } from '@/utils/utils'
 import { Ban, Download } from 'lucide-react'
 import { useMemo, useReducer } from 'react'
+import { useSearchParams } from 'react-router-dom'
 
 type IssuedTabProps = {
   status: 'all' | 'issued'
@@ -58,9 +59,13 @@ export function MotorCertificatesIssuedTab({ status, title }: IssuedTabProps) {
   const canDownload = canModuleAction(MODULES.DMVIC_CERTIFICATE, 'read')
   const canCancel = canModuleAction(MODULES.DMVIC_CERTIFICATE, 'action')
 
+  // Claims search links here as /motor-certificates?term=POL-0060/2026, so start with that search.
+  const [searchParams] = useSearchParams()
+  const initialTerm = searchParams.get('term')?.trim() ?? ''
+
   const [filter, optionsDispatcher] = useReducer(
     ReusableReducer<TPaginationFilters & TFilterOptions>,
-    { ...FILTEROPTIONS, page: 1, pageSize: 15 }
+    { ...FILTEROPTIONS, page: 1, pageSize: 15, ...(initialTerm ? { term: initialTerm } : {}) }
   )
   const optionsDispatcherDebounce = useDebounce({
     debounceCallback: optionsDispatcher,
@@ -140,6 +145,7 @@ export function MotorCertificatesIssuedTab({ status, title }: IssuedTabProps) {
                 type: 'term',
               }),
             placeholder: 'Search registration, certificate, invoice…',
+            defaultValue: initialTerm,
             includeFilter: true,
           },
           columns: [
