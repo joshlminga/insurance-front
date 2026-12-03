@@ -15,7 +15,8 @@ import {
 } from 'lucide-react'
 import { useId, useState, type DragEvent, type ReactNode } from 'react'
 import { Controller, type UseFormReturn } from 'react-hook-form'
-import { ClaimSurface } from '../claim-ui'
+import { openDocumentPopup } from '@/utils/motor-document-download'
+import { ClaimSurface, DocumentPopupLink } from '../claim-ui'
 import type { ClaimRegisterValues } from '../claims-schema'
 import { formatFileSize, type DocumentReadiness } from './register-helpers'
 
@@ -98,7 +99,7 @@ function DocumentCard({
   }
 
   const preview = () => {
-    if (file) window.open(URL.createObjectURL(file), '_blank', 'noopener')
+    if (file) openDocumentPopup(URL.createObjectURL(file))
   }
 
   return (
@@ -144,9 +145,9 @@ function DocumentCard({
           actions={
             <>
               {slot.downloadUrl && (
-                <a className={iconButton} href={slot.downloadUrl} target="_blank" rel="noreferrer" aria-label="Open file on the cover">
+                <DocumentPopupLink className={iconButton} href={slot.downloadUrl} aria-label="Open file on the cover">
                   <Eye className="size-3.5" />
-                </a>
+                </DocumentPopupLink>
               )}
               <label htmlFor={inputId} className={cn(iconButton, 'cursor-pointer')} aria-label="Upload a different file">
                 <RefreshCw className="size-3.5" />
@@ -181,15 +182,15 @@ function DocumentCard({
       {(slot.templateUrl || slot.exampleUrl) && (
         <div className="flex flex-wrap gap-3 text-xs">
           {slot.templateUrl && (
-            <a className="inline-flex items-center gap-1 text-[#C20C0C] underline-offset-2 hover:underline" href={slot.templateUrl} target="_blank" rel="noreferrer">
+            <DocumentPopupLink className="inline-flex items-center gap-1 text-[#C20C0C] underline-offset-2 hover:underline" href={slot.templateUrl}>
               <FileUp className="size-3" />
               Download template
-            </a>
+            </DocumentPopupLink>
           )}
           {slot.exampleUrl && (
-            <a className="text-[#C20C0C] underline-offset-2 hover:underline" href={slot.exampleUrl} target="_blank" rel="noreferrer">
+            <DocumentPopupLink className="text-[#C20C0C] underline-offset-2 hover:underline" href={slot.exampleUrl}>
               Download sample
-            </a>
+            </DocumentPopupLink>
           )}
         </div>
       )}

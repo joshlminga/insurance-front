@@ -2,7 +2,34 @@ import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import type { GateBanner, GateStatus, TatBadge } from '@/utils/claims'
 import { tatBadgeLabel } from '@/utils/claims'
-import type { FormEvent, ReactNode } from 'react'
+import { openDocumentPopup } from '@/utils/motor-document-download'
+import type { AnchorHTMLAttributes, FormEvent, ReactNode } from 'react'
+
+/**
+ * A link that opens a document (S3 URL) in a popup window, like the certificate preview.
+ * The href stays on the tag so right-click "copy link" still works, but a normal click
+ * is intercepted so the current page never navigates away.
+ */
+export function DocumentPopupLink({
+  href,
+  onClick,
+  children,
+  ...rest
+}: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'target' | 'rel' | 'download'> & { href: string }) {
+  return (
+    <a
+      {...rest}
+      href={href}
+      onClick={(event) => {
+        event.preventDefault() // stop the normal link navigation
+        onClick?.(event)
+        openDocumentPopup(href)
+      }}
+    >
+      {children}
+    </a>
+  )
+}
 
 const tatClass: Record<TatBadge, string> = {
   on_track: 'bg-emerald-100 text-emerald-800',

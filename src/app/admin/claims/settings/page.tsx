@@ -31,6 +31,7 @@ import { Controller, useForm } from 'react-hook-form'
 import {
   ClaimGrid,
   ClaimSurface,
+  DocumentPopupLink,
   claimFieldClass,
   claimsPageClass,
 } from '../claim-ui'
@@ -351,24 +352,14 @@ function DocumentRequirementSettings({
                 {(requirement.templateUrl || requirement.exampleUrl) && (
                   <div className="mt-2 flex flex-wrap gap-3">
                     {requirement.templateUrl && (
-                      <a
-                        className="text-sm text-primary underline"
-                        href={requirement.templateUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
+                      <DocumentPopupLink className="text-sm text-primary underline" href={requirement.templateUrl}>
                         Download template
-                      </a>
+                      </DocumentPopupLink>
                     )}
                     {requirement.exampleUrl && (
-                      <a
-                        className="text-sm text-primary underline"
-                        href={requirement.exampleUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
+                      <DocumentPopupLink className="text-sm text-primary underline" href={requirement.exampleUrl}>
                         Download sample
-                      </a>
+                      </DocumentPopupLink>
                     )}
                   </div>
                 )}
@@ -483,18 +474,18 @@ function DocumentRequirementSettings({
             <Label className="grid gap-1 text-sm font-medium">
               Template file
               {editingTemplateUrl && (
-                <a className="text-sm font-normal text-primary underline" href={editingTemplateUrl} target="_blank" rel="noreferrer">
+                <DocumentPopupLink className="text-sm font-normal text-primary underline" href={editingTemplateUrl}>
                   Download current template
-                </a>
+                </DocumentPopupLink>
               )}
               <input type="file" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" onChange={(event) => setTemplateFile(event.target.files?.[0] ?? null)} />
             </Label>
             <Label className="grid gap-1 text-sm font-medium">
               Example / sample file
               {editingExampleUrl && (
-                <a className="text-sm font-normal text-primary underline" href={editingExampleUrl} target="_blank" rel="noreferrer">
+                <DocumentPopupLink className="text-sm font-normal text-primary underline" href={editingExampleUrl}>
                   Download current sample
-                </a>
+                </DocumentPopupLink>
               )}
               <input type="file" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" onChange={(event) => setExampleFile(event.target.files?.[0] ?? null)} />
             </Label>

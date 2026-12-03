@@ -243,6 +243,8 @@ export type ClaimDocumentSlot = {
   exampleUrl: string | null
   fileName: string | null
   slotKey: string | null
+  /** Set on the Motor Certificate slot. The certificate PDF is fetched by this invoice id, not by a file URL. */
+  certificateInvoiceId: string | null
 }
 
 export type ClaimHistoryItem = {
@@ -270,6 +272,17 @@ export type ClaimDetail = ClaimListRow & {
   notifiedToInsurerDate: string | null
   note: string | null
   certificateNumber: string | null
+  /** Cover type saved with the claim, for example "Comprehensive". Old claims may not have it. */
+  coverType: string | null
+  currency: string
+  /** Days until the TAT due date (negative = overdue). */
+  tatDaysRemaining: number | null
+  /** Instalments paid, from the policy check saved on the claim. */
+  premium: ClaimPremium | null
+  riskNoteLabel: string | null
+  debitNoteLabel: string | null
+  /** ISO time the claim was registered. */
+  registeredAt: string | null
   allowedNextStatuses: { value: string; label: string }[]
   documents: ClaimDocumentSlot[]
   history: ClaimHistoryItem[]
@@ -277,11 +290,30 @@ export type ClaimDetail = ClaimListRow & {
   banners: GateBanner[]
 }
 
+export type ClaimPremium = {
+  paidCount: number
+  totalCount: number
+  paidAmount: number
+  totalAmount: number
+  /** 0-100, for the progress bar. */
+  percent: number
+}
+
 export type ClaimEmailLog = {
   id: string
   subject: string
+  /** All recipients joined for display: "a@x.com, b@y.com". */
   recipients: string
+  to: string[]
+  cc: string[]
+  /** HTML saved with the email (already limited by the API, still show it sandboxed). */
+  body: string
+  template: string | null
+  /** queued | sent | failed */
   status: string
+  senderName: string | null
+  /** True for mails the system sent by itself (acknowledgement), false for ones a person sent. */
+  isAuto: boolean
   at: string | null
 }
 
@@ -1016,6 +1048,7 @@ function readClaimDocuments(record: Record<string, unknown>): ClaimDocumentSlot[
       exampleUrl: pickString(slot, ['example_url']),
       fileName: current ? pickString(current, ['original_name', 'name', 'file_name']) : null,
       slotKey: pickString(slot, ['slot_key', 'key']),
+      certificateInvoiceId: isRecord(slot.linked_reference) ? pickString(slot.linked_reference, ['invoice_id']) : null,
     }
   })
 }
@@ -1036,22 +1069,54 @@ function readHistory(record: Record<string, unknown>): ClaimHistoryItem[] {
   })
 }
 
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string' && item !== '')
+    : []
+}
+
+/** One row of the email log, used by the claim detail and the emails list. */
+function readEmailLog(row: Record<string, unknown>, index: number): ClaimEmailLog {
+  const to = stringList(row.to ?? row.recipients)
+  const template = pickString(row, ['template'])
+  const sender = isRecord(row.sender) ? pickString(row.sender, ['name']) : null
+  return {
+    id: pickString(row, ['id']) ?? String(index),
+    subject: pickString(row, ['subject']) ?? '(no subject)',
+    recipients: to.length ? to.join(', ') : pickString(row, ['recipients', 'to']) ?? '',
+    to,
+    cc: stringList(row.cc),
+    body: typeof row.body === 'string' ? row.body : '',
+    template,
+    status: pickString(row, ['status']) ?? '',
+    senderName: sender,
+    isAuto: template === 'acknowledgement' || sender === null,
+    at: pickString(row, ['created_at', 'sent_at']),
+  }
+}
+
 function readEmailsFromRecord(record: Record<string, unknown>): ClaimEmailLog[] {
   const raw = record.emails ?? record.email_logs
-  if (!Array.isArray(raw)) return []
-  return raw.filter(isRecord).map((row, index) => {
-    const to = row.to ?? row.recipients
-    const recipientText = Array.isArray(to)
-      ? to.map((item) => (typeof item === 'string' ? item : '')).filter(Boolean).join(', ')
-      : pickString(row, ['recipients', 'to']) ?? ''
-    return {
-      id: pickString(row, ['id']) ?? String(index),
-      subject: pickString(row, ['subject']) ?? '(no subject)',
-      recipients: recipientText,
-      status: pickString(row, ['status']) ?? '',
-      at: pickString(row, ['created_at', 'sent_at']),
-    }
-  })
+  return Array.isArray(raw) ? raw.filter(isRecord).map(readEmailLog) : []
+}
+
+/** The saved policy check: instalments paid out of total. Null when the claim has no gate result. */
+function readClaimPremium(gate: unknown): ClaimPremium | null {
+  const premium = childRecord(isRecord(gate) ? gate : null, 'premium')
+  const totalCount = pickNumber(premium, ['total_count'])
+  const paidCount = pickNumber(premium, ['paid_count'])
+  if (totalCount === null || paidCount === null) return null
+
+  const totalAmount = pickNumber(premium, ['total_amount']) ?? 0
+  const paidAmount = pickNumber(premium, ['paid_amount']) ?? 0
+  const ratio = totalAmount > 0 ? paidAmount / totalAmount : totalCount > 0 ? paidCount / totalCount : 0
+  return {
+    paidCount,
+    totalCount,
+    paidAmount,
+    totalAmount,
+    percent: Math.min(100, Math.max(0, Math.round(ratio * 100))),
+  }
 }
 
 export function normalizeClaimDetail(body: JsonBody | null | undefined): ClaimDetail | null {
@@ -1093,6 +1158,13 @@ export function normalizeClaimDetail(body: JsonBody | null | undefined): ClaimDe
     notifiedToOrganizationDate: dateOnly(pickString(record, ['notified_to_organization_date'])),
     notifiedToInsurerDate: dateOnly(pickString(record, ['notified_to_insurer_date'])),
     note: pickString(record, ['note']),
+    coverType: pickString(snapshot, ['cover_type']),
+    currency: pickString(record, ['currency']) ?? 'KES',
+    tatDaysRemaining: pickNumber(isRecord(record.tat) ? record.tat : null, ['days_remaining']),
+    premium: readClaimPremium(record.gate ?? record.gate_result),
+    riskNoteLabel: pickString(childRecord(isRecord(record.gate) ? record.gate : null, 'risk_note'), ['label']),
+    debitNoteLabel: pickString(childRecord(isRecord(record.gate) ? record.gate : null, 'debit_note'), ['label']),
+    registeredAt: pickString(record, ['created_at']),
     allowedNextStatuses: readStatusOptions(record.allowed_next_statuses ?? record.next_statuses),
     documents: readClaimDocuments(record),
     history: readHistory(record),
@@ -1284,6 +1356,12 @@ export function formatClaimTime(iso: string | null | undefined): string {
   return nairobiDateTime(iso)?.time ?? '—'
 }
 
+/** "01 Dec 2026 · 16:30" in Nairobi time. Empty or bad input gives "—". */
+export function formatClaimDateTime(iso: string | null | undefined): string {
+  const parts = nairobiDateTime(iso)
+  return parts ? `${formatDayMonthYear(parts.date)} · ${parts.time}` : '—'
+}
+
 /** "Wed 02 Dec 2026 · 21:14" for the audit line. Empty or bad input gives "—". */
 export function formatClaimStamp(iso: string | null | undefined): string {
   const parts = nairobiDateTime(iso)
@@ -1319,19 +1397,7 @@ export function confirmationMessage(error: unknown): string | null {
 
 export function normalizeEmailLogs(body: JsonBody | null | undefined): ClaimEmailLog[] {
   const { rows } = readPaginated<unknown>(body, ['emails', 'logs'])
-  return rows.filter(isRecord).map((row, index) => {
-    const recipients = row.to ?? row.recipients
-    const recipientText = Array.isArray(recipients)
-      ? recipients.map((item) => (typeof item === 'string' ? item : '')).filter(Boolean).join(', ')
-      : pickString(row, ['recipients', 'to']) ?? ''
-    return {
-      id: pickString(row, ['id']) ?? String(index),
-      subject: pickString(row, ['subject']) ?? '(no subject)',
-      recipients: recipientText,
-      status: pickString(row, ['status']) ?? '',
-      at: pickString(row, ['created_at', 'sent_at']),
-    }
-  })
+  return rows.filter(isRecord).map(readEmailLog)
 }
 
 export function normalizeTemplates(body: JsonBody | null | undefined): ClaimEmailTemplate[] {
@@ -1396,6 +1462,101 @@ export function normalizeInsurers(body: JsonBody | null | undefined): InsurerCla
     name: pickString(row, ['organization_name', 'name']) ?? 'Insurer',
     claimsEmail: pickString(row, ['claims_email', 'email']) ?? '',
   })).filter((row) => row.organizationId)
+}
+
+export type ClaimProgressStep = {
+  title: string
+  hint: string
+  /** done = ticked, current = what is waiting now (red ring), upcoming = grey. */
+  state: 'done' | 'current' | 'upcoming'
+  /** ISO time the claim first reached this step, when known. */
+  at: string | null
+}
+
+/** Which statuses count as reaching each of the four steps. */
+const PROGRESS_STATUSES: string[][] = [
+  ['registration_hold', 'claim_notified', 'document_pending'],
+  ['submitted_to_insurer'],
+  ['approved', 'declined'],
+  ['settled'],
+]
+
+/**
+ * The four-step tracker in the claim banner: Notified and logged, Submitted to insurer, Decision, Settled.
+ * "current" is the step the claim is waiting on, so a freshly notified claim shows step 1 ticked and step 2 current.
+ */
+export function claimProgress(status: string, history: ClaimHistoryItem[]): ClaimProgressStep[] {
+  // Index of the last finished step (-1 = none) and the step waiting now (null = nothing left to wait for).
+  const position: Record<string, { doneThrough: number; current: number | null }> = {
+    registration_hold: { doneThrough: -1, current: 0 },
+    claim_notified: { doneThrough: 0, current: 1 },
+    document_pending: { doneThrough: 0, current: 1 },
+    reopened: { doneThrough: 0, current: 1 },
+    submitted_to_insurer: { doneThrough: 1, current: 2 },
+    approved: { doneThrough: 2, current: 3 },
+    declined: { doneThrough: 2, current: null },
+    settled: { doneThrough: 3, current: null },
+  }
+  const { doneThrough, current } = position[status] ?? { doneThrough: -1, current: 0 }
+
+  const firstReached = (statuses: string[]): string | null => {
+    const times = history
+      .filter((item) => statuses.includes(item.toStatus) && item.at)
+      .map((item) => item.at as string)
+      .sort((a, b) => new Date(a).getTime() - new Date(b).getTime())
+    return times[0] ?? null
+  }
+
+  const titles = [
+    'Notified & logged',
+    'Submitted to insurer',
+    status === 'declined' ? 'Declined' : status === 'approved' ? 'Approved' : 'Decision',
+    'Settled',
+  ]
+  const hints = ['Registered & checked', 'Sent for review', 'Insurer outcome', 'Payment done']
+
+  return titles.map((title, index) => ({
+    title,
+    hint: hints[index],
+    state: index <= doneThrough ? 'done' : index === current ? 'current' : 'upcoming',
+    at: index <= doneThrough || index === current ? firstReached(PROGRESS_STATUSES[index]) : null,
+  }))
+}
+
+const SATISFIED_SLOT_STATES = ['linked', 'received', 'accepted']
+
+export type ClaimDocumentsProgress = {
+  /** Slots with a file on record (linked from the policy, received or accepted). */
+  linked: number
+  total: number
+  /** 0-100 */
+  percent: number
+  /** Slots with no file and no open request, which a clerk can ask the client for. */
+  toRequest: ClaimDocumentSlot[]
+}
+
+export function isDocumentSatisfied(slot: ClaimDocumentSlot): boolean {
+  return SATISFIED_SLOT_STATES.includes(slot.state)
+}
+
+/** "3 of 7 documents linked" and the slots that can still be requested. */
+export function documentsProgress(documents: ClaimDocumentSlot[]): ClaimDocumentsProgress {
+  const linked = documents.filter(isDocumentSatisfied).length
+  return {
+    linked,
+    total: documents.length,
+    percent: documents.length > 0 ? Math.round((linked / documents.length) * 100) : 0,
+    toRequest: documents.filter((slot) => slot.state === 'pending' || slot.state === 'rejected'),
+  }
+}
+
+/** Counters above the sent emails list. */
+export function emailLogCounts(logs: ClaimEmailLog[]): { delivered: number; queued: number; failed: number } {
+  return {
+    delivered: logs.filter((log) => log.status === 'sent').length,
+    queued: logs.filter((log) => log.status === 'queued').length,
+    failed: logs.filter((log) => log.status === 'failed').length,
+  }
 }
 
 export function formatClaimAmount(value: string | null | undefined): string {

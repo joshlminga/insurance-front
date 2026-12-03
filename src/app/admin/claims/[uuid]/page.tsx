@@ -1,30 +1,28 @@
 import { useBypassOrgLocation } from '@/auth/use-bypass-org-location'
-import { BypassOrgLocationPicker, EmptyState, PageHeader } from '@/components/shared'
+import { BypassOrgLocationPicker, EmptyState } from '@/components/shared'
+import { buttonVariants } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { UseApiQuery } from '@/hooks/hooks'
 import type { SubmitResponse } from '@/types/types'
 import {
   CLAIMS_API,
-  formatClaimAmount,
   normalizeClaimDetail,
 } from '@/utils/claims'
 import { EROUTES } from '@/utils/enums'
 import { extractErrorMessage } from '@/utils/helpers'
-import { Building2 } from 'lucide-react'
+import { Building2, FileText } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { CLAIMS_ORG_STORAGE_KEY } from '../claims-org'
-import {
-  ClaimGateBanners,
-  ClaimGrid,
-  ClaimStatTile,
-  ClaimSurface,
-  ClaimTatBadge,
-  claimsPageClass,
-} from '../claim-ui'
+import { ClaimSurface, claimsPageClass } from '../claim-ui'
 import { ClaimActions } from './claim-actions'
+import { ClaimDetailsCard } from './claim-details-card'
 import { ClaimDocuments } from './claim-documents'
 import { ClaimEmail } from './claim-email'
+import { ClaimHero } from './claim-hero'
+import { ClaimKpis } from './claim-kpis'
 import { ClaimTimeline } from './claim-timeline'
+import { EmailLogCard } from './email-log-card'
 
 /**
  * One claim. useParams reads :uuid from the address bar
@@ -51,17 +49,24 @@ export function ClaimsDetailPage() {
   })
 
   const claim = useMemo(() => normalizeClaimDetail(claimQuery.data), [claimQuery.data])
+  const refresh = () => { void claimQuery.refetch() }
 
   return (
     <div className={claimsPageClass}>
-      <PageHeader
-        title={claim?.claim_number || 'Claim'}
-        description="Update the handler, documents, status, and emails for this claim."
-        actions={[
-          { label: 'Dashboard', variant: 'outline', href: EROUTES.CLAIMS },
-          { label: 'All claims', variant: 'outline', href: EROUTES.CLAIMS_LIST },
-        ]}
-      />
+      {/* Breadcrumb row, same pattern as the other claims screens. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <nav className="text-xs text-muted-foreground" aria-label="Breadcrumb">
+          <Link to={EROUTES.DASHBOARD} className="hover:underline">Home</Link>
+          {' / '}
+          <Link to={EROUTES.CLAIMS} className="hover:underline">Claims</Link>
+          {' / '}
+          <span className="font-semibold text-foreground">{claim?.claim_number || 'Claim'}</span>
+        </nav>
+        <Link to={EROUTES.CLAIMS_LIST} className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'rounded-full')}>
+          <FileText className="size-3.5" />
+          All claims
+        </Link>
+      </div>
 
       {isBypass ? (
         <ClaimSurface padding="sm">
@@ -89,80 +94,42 @@ export function ClaimsDetailPage() {
 
           {claim && (
             <>
-              {/* Header card: claim number, status, TAT */}
-              <ClaimSurface rounded="3xl" padding="lg">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="text-sm text-muted-foreground">Claim</p>
-                    <h2 className="mt-1 text-2xl font-semibold tracking-tight">{claim.claim_number}</h2>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-muted px-3 py-1 text-sm font-semibold">
-                      {claim.status_label}
-                    </span>
-                    <ClaimTatBadge badge={claim.tat_badge} />
-                    {claim.tat_due_date && (
-                      <span className="text-sm text-muted-foreground">Due {claim.tat_due_date}</span>
-                    )}
-                  </div>
-                </div>
-              </ClaimSurface>
-
-              <ClaimGateBanners banners={claim.banners} />
-
-              <ClaimActions
+              <ClaimHero
                 claim={claim}
-                orgContextHeaders={orgContextHeaders}
-                onChanged={() => { void claimQuery.refetch() }}
+                actions={<ClaimActions claim={claim} orgContextHeaders={orgContextHeaders} onChanged={refresh} />}
               />
 
-              {/* Masonry body: summary / docs / timeline pack by height */}
-              <ClaimGrid masonry>
-                <ClaimSurface className="mb-4 break-inside-avoid">
-                  <h2 className="mb-4 text-base font-semibold">Summary</h2>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <ClaimStatTile label="Registration" value={claim.registration_number} />
-                    <ClaimStatTile label="Policy number" value={claim.policy_number} />
-                    <ClaimStatTile label="Certificate" value={claim.certificateNumber} />
-                    <ClaimStatTile label="Claimant" value={claim.claimant_name} />
-                    <ClaimStatTile label="Claimant email" value={claim.customerEmail} />
-                    <ClaimStatTile label="Handler" value={claim.handler_name} />
-                    <ClaimStatTile label="Category" value={claim.category} />
-                    <ClaimStatTile label="Claim type" value={claim.claimTypeName} />
-                    <ClaimStatTile label="Claimed amount" value={formatClaimAmount(claim.claimedAmount)} />
-                    <ClaimStatTile label="Date of loss" value={claim.loss_date} />
-                    <ClaimStatTile label="Notified to organization" value={claim.notifiedToOrganizationDate} />
-                    <ClaimStatTile label="Notified to insurer" value={claim.notifiedToInsurerDate} />
-                  </div>
-                  {claim.note && (
-                    <div className="mt-4 rounded-2xl border border-border/40 bg-muted/20 px-4 py-3">
-                      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Note</p>
-                      <p className="mt-1 whitespace-pre-wrap text-sm">{claim.note}</p>
-                    </div>
-                  )}
-                </ClaimSurface>
+              <ClaimKpis claim={claim} />
 
-                <div className="mb-4 break-inside-avoid">
-                  <ClaimDocuments
-                    claim={claim}
-                    orgContextHeaders={orgContextHeaders}
-                    onChanged={() => { void claimQuery.refetch() }}
-                    onRequested={() => setEmailHint('document_request')}
-                  />
-                </div>
+              {/* Row 1: details, documents, audit trail */}
+              <div className="grid items-start gap-4 lg:grid-cols-[1fr_1.35fr_0.9fr]">
+                <ClaimDetailsCard claim={claim} />
+                <ClaimDocuments
+                  claim={claim}
+                  orgContextHeaders={orgContextHeaders}
+                  onChanged={refresh}
+                  onRequested={() => setEmailHint('document_request')}
+                />
+                <ClaimTimeline
+                  history={claim.history}
+                  nextStatusLabel={claim.allowedNextStatuses[0]?.label ?? null}
+                />
+              </div>
 
-                <div className="mb-4 break-inside-avoid">
-                  <ClaimTimeline history={claim.history} />
-                </div>
-              </ClaimGrid>
-
-              <ClaimEmail
-                claim={claim}
-                logs={claim.emails}
-                preferredTemplate={emailHint}
-                orgContextHeaders={orgContextHeaders}
-                onSent={() => { void claimQuery.refetch() }}
-              />
+              {/* Row 2: write an email, and the log of what was sent */}
+              <div className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
+                <ClaimEmail
+                  claim={claim}
+                  preferredTemplate={emailHint}
+                  orgContextHeaders={orgContextHeaders}
+                  onSent={refresh}
+                />
+                <EmailLogCard
+                  logs={claim.emails}
+                  insurerEmailMissing={!claim.insurerClaimsEmail}
+                  insurerName={claim.insurerName}
+                />
+              </div>
             </>
           )}
         </>

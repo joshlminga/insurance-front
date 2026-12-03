@@ -29,10 +29,11 @@ import { EMETHODS } from '@/utils/constatnts'
 import { extractErrorMessage } from '@/utils/helpers'
 import { ShowToast } from '@/utils/utils'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Pencil, RefreshCw, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 import { z } from 'zod'
-import { ClaimSurface, claimFieldClass } from '../claim-ui'
+import { claimFieldClass } from '../claim-ui'
 
 function makeDetailsSchema(lossDate: string | null, orgNotified: string | null) {
   return z.object({
@@ -75,7 +76,15 @@ type StatusPayload = StatusValues & { confirm_warnings?: boolean }
 type ActionDialog = 'details' | 'status' | null
 
 /**
+ * Shared look of the three pill buttons in the banner.
+ * Our Button wraps its content in a <span>, so that span is made a flex row
+ * to keep the icon and the text on one line.
+ */
+const heroButton = 'h-9 rounded-full border px-4 text-xs font-semibold text-white [&>span]:inline-flex [&>span]:items-center [&>span]:gap-1.5'
+
+/**
  * Claim actions live behind buttons → dialogs so the detail page stays short.
+ * The buttons are meant to sit inside the dark banner (ClaimHero `actions` slot).
  * Same API calls as before (PATCH claim, POST status, POST recheck).
  */
 export function ClaimActions({
@@ -201,33 +210,29 @@ export function ClaimActions({
 
   return (
     <>
-      <ClaimSurface padding="sm">
-        <h2 className="mb-3 text-base font-semibold">Actions</h2>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" className="rounded-xl" onClick={() => setDialog('details')}>
-            Edit details
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="rounded-xl"
-            disabled={claim.allowedNextStatuses.length === 0}
-            onClick={() => setDialog('status')}
-          >
-            Change status
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="rounded-xl"
-            disabled={recheck.isPending}
-            onClick={() => recheck.mutate({})}
-          >
-            {recheck.isPending ? 'Checking…' : 'Re-check policy'}
-          </Button>
-        </div>
-        <p className="mt-2 text-sm text-muted-foreground">Current status: {claim.status_label}</p>
-      </ClaimSurface>
+      {/* The three buttons sit on the dark banner, so the first two use a glass style. */}
+      <Button type="button" className={`${heroButton} border-white/20 bg-white/10 hover:bg-white/20`} onClick={() => setDialog('details')}>
+        <Pencil className="size-3.5" />
+        Edit details
+      </Button>
+      <Button
+        type="button"
+        className={`${heroButton} border-white/20 bg-white/10 hover:bg-white/20`}
+        disabled={claim.allowedNextStatuses.length === 0}
+        onClick={() => setDialog('status')}
+      >
+        <RefreshCw className="size-3.5" />
+        Change status
+      </Button>
+      <Button
+        type="button"
+        className={`${heroButton} border-[#C20C0C] bg-[#C20C0C] hover:bg-[#a00a0a]`}
+        disabled={recheck.isPending}
+        onClick={() => recheck.mutate({})}
+      >
+        <ShieldCheck className="size-3.5" />
+        {recheck.isPending ? 'Checking…' : 'Re-check policy'}
+      </Button>
 
       {/* Edit handler / insurer number / amount / TAT */}
       <Dialog open={dialog === 'details'} onOpenChange={(open) => { if (!open) setDialog(null) }}>

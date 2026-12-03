@@ -27,6 +27,10 @@ import {
   normalizeRegistration,
   normalizeRequirements,
   readCreatedClaim,
+  claimProgress,
+  documentsProgress,
+  emailLogCounts,
+  formatClaimDateTime,
   formatClaimStamp,
   formatClaimTime,
   nairobiDateTime,
@@ -505,6 +509,30 @@ describe('normalizeClaimDetail documents', () => {
       fileName: 'uploaded.pdf',
     })
   })
+
+  it('reads the certificate invoice id from the linked reference', () => {
+    const detail = normalizeClaimDetail({
+      data: {
+        uuid: 'claim-1',
+        claim_number: 'CLM-1',
+        status: 'registered',
+        status_label: 'Registered',
+        documents: [
+          {
+            id: 1,
+            label: 'Copy of Insurance Policy',
+            state: 'linked',
+            slot_key: 'motor_certificate',
+            linked_reference: { type: 'motor_certificate', id: 5, invoice_id: 88 },
+          },
+          { id: 2, label: 'Claim form', state: 'pending' },
+        ],
+      },
+    })
+
+    expect(detail?.documents[0]?.certificateInvoiceId).toBe('88')
+    expect(detail?.documents[1]?.certificateInvoiceId).toBeNull()
+  })
 })
 
 describe('earliestClaimNotificationDate', () => {
@@ -631,6 +659,174 @@ describe('normalizeRegisteredClaim', () => {
   })
 })
 
+describe('normalizeClaimDetail extras', () => {
+  const detail = normalizeClaimDetail({
+    data: {
+      uuid: 'claim-1',
+      claim_number: 'CLM-1',
+      status: 'document_pending',
+      currency: 'KES',
+      tat: { due_date: '2026-12-24', days_remaining: 23, badge: 'on_track' },
+      policy: { cover_type: 'Comprehensive' },
+      created_at: '2026-12-01T13:30:00+00:00',
+      gate: {
+        premium: { status: 'partial', paid_count: 1, total_count: 2, paid_amount: '59000.00', total_amount: '100000.00' },
+        risk_note: { status: 'active', label: 'Active' },
+        debit_note: { status: 'approved', label: 'Approved' },
+      },
+      emails: [
+        {
+          id: 4,
+          template: 'acknowledgement',
+          to: ['tech@acentriagroup.com'],
+          cc: [],
+          subject: 'Claim received',
+          body: '<p>Hi</p>',
+          status: 'sent',
+          sender: { id: 1, name: 'Josh Minga' },
+          created_at: '2026-12-01T13:30:00+00:00',
+        },
+        { id: 5, template: 'custom', to: ['a@b.com', 'c@d.com'], status: 'queued', sender: { id: 1, name: 'Josh Minga' } },
+        { id: 6, template: 'custom', to: ['a@b.com'], status: 'failed', sender: null },
+      ],
+    },
+  })
+
+  it('reads cover type, TAT days, premium instalments and gate labels', () => {
+    expect(detail).toMatchObject({
+      coverType: 'Comprehensive',
+      tatDaysRemaining: 23,
+      riskNoteLabel: 'Active',
+      debitNoteLabel: 'Approved',
+      registeredAt: '2026-12-01T13:30:00+00:00',
+      premium: { paidCount: 1, totalCount: 2, paidAmount: 59000, totalAmount: 100000, percent: 59 },
+    })
+  })
+
+  it('reads the email log with recipients, sender and manual or auto', () => {
+    expect(detail?.emails[0]).toMatchObject({
+      to: ['tech@acentriagroup.com'],
+      body: '<p>Hi</p>',
+      senderName: 'Josh Minga',
+      isAuto: true,
+    })
+    expect(detail?.emails[1]).toMatchObject({ recipients: 'a@b.com, c@d.com', isAuto: false })
+    expect(detail?.emails[2].isAuto).toBe(true)
+  })
+
+  it('gives null premium when the gate has no counts', () => {
+    const bare = normalizeClaimDetail({ data: { uuid: 'x', claim_number: 'CLM-2', status: 'claim_notified' } })
+    expect(bare?.premium).toBeNull()
+    expect(bare?.coverType).toBeNull()
+  })
+})
+
+describe('claimProgress', () => {
+  const history = (rows: [string, string][]) => rows.map(([toStatus, at], index) => ({
+    id: String(index),
+    fromStatus: null,
+    toStatus,
+    reason: null,
+    at,
+    userName: null,
+  }))
+  const states = (status: string) => claimProgress(status, []).map((step) => step.state)
+
+  it('ticks step 1 and waits on step 2 for a notified claim', () => {
+    expect(states('claim_notified')).toEqual(['done', 'current', 'upcoming', 'upcoming'])
+    expect(states('document_pending')).toEqual(['done', 'current', 'upcoming', 'upcoming'])
+  })
+
+  it('keeps step 1 current while the claim is on registration hold', () => {
+    expect(states('registration_hold')).toEqual(['current', 'upcoming', 'upcoming', 'upcoming'])
+  })
+
+  it('moves along with submitted, approved and settled', () => {
+    expect(states('submitted_to_insurer')).toEqual(['done', 'done', 'current', 'upcoming'])
+    expect(states('approved')).toEqual(['done', 'done', 'done', 'current'])
+    expect(states('settled')).toEqual(['done', 'done', 'done', 'done'])
+  })
+
+  it('stops at Declined and names the step', () => {
+    expect(states('declined')).toEqual(['done', 'done', 'done', 'upcoming'])
+    expect(claimProgress('declined', [])[2].title).toBe('Declined')
+  })
+
+  it('sends a reopened claim back to step 2', () => {
+    expect(states('reopened')).toEqual(['done', 'current', 'upcoming', 'upcoming'])
+  })
+
+  it('uses the earliest time each step was reached', () => {
+    const steps = claimProgress('submitted_to_insurer', history([
+      ['submitted_to_insurer', '2026-12-03T09:00:00+00:00'],
+      ['document_pending', '2026-12-01T13:30:00+00:00'],
+      ['claim_notified', '2026-12-02T08:00:00+00:00'],
+    ]))
+    expect(steps[0].at).toBe('2026-12-01T13:30:00+00:00')
+    expect(steps[1].at).toBe('2026-12-03T09:00:00+00:00')
+    expect(steps[3].at).toBeNull()
+  })
+})
+
+describe('documentsProgress', () => {
+  const slot = (id: string, state: string) => ({
+    id,
+    label: id,
+    state,
+    mandatory: true,
+    requestNote: null,
+    downloadUrl: null,
+    templateUrl: null,
+    exampleUrl: null,
+    fileName: null,
+    slotKey: null,
+    certificateInvoiceId: null,
+  })
+
+  it('counts linked, received and accepted slots and lists the ones to request', () => {
+    const progress = documentsProgress([
+      slot('a', 'linked'),
+      slot('b', 'received'),
+      slot('c', 'pending'),
+      slot('d', 'requested'),
+      slot('e', 'rejected'),
+      slot('f', 'accepted'),
+      slot('g', 'pending'),
+    ])
+    expect(progress.linked).toBe(3)
+    expect(progress.total).toBe(7)
+    expect(progress.percent).toBe(43)
+    expect(progress.toRequest.map((item) => item.id)).toEqual(['c', 'e', 'g'])
+  })
+
+  it('handles an empty list', () => {
+    expect(documentsProgress([])).toMatchObject({ linked: 0, total: 0, percent: 0, toRequest: [] })
+  })
+})
+
+describe('emailLogCounts', () => {
+  it('counts sent, queued and failed mails', () => {
+    const log = (status: string) => ({
+      id: status,
+      subject: '',
+      recipients: '',
+      to: [],
+      cc: [],
+      body: '',
+      template: null,
+      status,
+      senderName: null,
+      isAuto: false,
+      at: null,
+    })
+    expect(emailLogCounts([log('sent'), log('sent'), log('queued'), log('failed')])).toEqual({
+      delivered: 2,
+      queued: 1,
+      failed: 1,
+    })
+  })
+})
+
 describe('splitClaimNumber', () => {
   it('splits after the last dash', () => {
     expect(splitClaimNumber('CL-ACENTRIA-MTR-12/2026/00002')).toEqual({
@@ -645,6 +841,11 @@ describe('Nairobi date and time helpers', () => {
   it('shows the time in Nairobi (UTC+3)', () => {
     expect(formatClaimTime('2026-12-02T18:14:00Z')).toBe('21:14')
     expect(formatClaimTime('nonsense')).toBe('—')
+  })
+
+  it('formats date and time together', () => {
+    expect(formatClaimDateTime('2026-12-01T13:30:00Z')).toBe('01 Dec 2026 · 16:30')
+    expect(formatClaimDateTime(undefined)).toBe('—')
   })
 
   it('builds the audit stamp with weekday', () => {

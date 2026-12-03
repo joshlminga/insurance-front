@@ -5,10 +5,11 @@ import { ShowToast } from '@/utils/utils'
 
 type DocumentHttpMethod = typeof EMETHODS.GET | typeof EMETHODS.POST
 
-/** Opens a PDF blob in a centered popup window (same pattern as success-purchase). */
-export const previewPdfBlob = (data: Blob, label: string) => {
-    const blob = new Blob([data], { type: 'application/pdf' })
-    const url = window.URL.createObjectURL(blob)
+/**
+ * Opens any URL (blob: or https:) in a centered popup window.
+ * The current page stays where it is. Returns false when the browser blocked the popup.
+ */
+export const openDocumentPopup = (url: string): boolean => {
     const width = 1000
     const height = 900
     const left = window.screen.width / 2 - width / 2
@@ -19,11 +20,18 @@ export const previewPdfBlob = (data: Blob, label: string) => {
         'DocumentPreview',
         `width=${width},height=${height},top=${top},left=${left},resizable=yes,scrollbars=yes`
     )
-    if (previewWindow) {
-        previewWindow.focus()
-    } else {
+    if (!previewWindow) {
         ShowToast.error('Pop-up blocked! Please allow pop-ups to preview the document.')
+        return false
     }
+    previewWindow.focus()
+    return true
+}
+
+/** Opens a PDF blob in a centered popup window (same pattern as success-purchase). */
+export const previewPdfBlob = (data: Blob, label: string) => {
+    const blob = new Blob([data], { type: 'application/pdf' })
+    openDocumentPopup(window.URL.createObjectURL(blob))
     ShowToast.success(`${label} preview opened`)
 }
 

@@ -1,3 +1,6 @@
+import { MODULES } from '@/auth/module-keys'
+import { useCan } from '@/auth/useCan'
+import { buttonVariants } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
@@ -6,18 +9,60 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/dev/core'
 import { Textarea } from '@/components/ui/textarea'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
+import { cn } from '@/lib/utils'
 import { UseApiMutation } from '@/hooks/hooks'
 import type { SubmitResponse } from '@/types/types'
-import { CLAIMS_API, humanizeStatus, type ClaimDetail } from '@/utils/claims'
+import {
+  CLAIMS_API,
+  documentsProgress,
+  humanizeStatus,
+  isDocumentSatisfied,
+  type ClaimDetail,
+  type ClaimDocumentSlot,
+} from '@/utils/claims'
 import { EMETHODS } from '@/utils/constatnts'
 import { extractErrorMessage } from '@/utils/helpers'
+import { useMotorDocumentDownload } from '@/utils/motor-document-download'
 import { ShowToast } from '@/utils/utils'
+import {
+  BookOpen,
+  ClipboardCheck,
+  CreditCard,
+  Download,
+  Eye,
+  FileText,
+  Send,
+  Upload,
+  Wrench,
+  type LucideIcon,
+} from 'lucide-react'
 import { useState } from 'react'
-import { ClaimGrid, ClaimSurface } from '../claim-ui'
+import { ClaimSurface, DocumentPopupLink } from '../claim-ui'
 
 const fileAccept = '.pdf,.jpg,.jpeg,.png,.heic,.doc,.docx'
+
+/** Icon per document slot. Slots we do not know get the plain file icon. */
+const SLOT_ICONS: Record<string, LucideIcon> = {
+  motor_certificate: FileText,
+  identity_card: CreditCard,
+  driving_licence: CreditCard,
+  vehicle_logbook: BookOpen,
+  repair_estimate: Wrench,
+  valuation_report: ClipboardCheck,
+}
+
+const pillTone: Record<string, string> = {
+  linked: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  accepted: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  received: 'bg-sky-50 text-sky-800 border-sky-200',
+  requested: 'bg-amber-50 text-amber-900 border-amber-200',
+  rejected: 'bg-red-50 text-red-800 border-red-200',
+  pending: 'bg-red-50 text-[#C20C0C] border-red-200',
+}
+
+const smallButton = cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'h-8 cursor-pointer rounded-lg px-3 text-xs')
+const redOutline = 'border-red-200 text-[#C20C0C] hover:bg-red-50'
 
 type ReviewPayload = {
   documentId: string
@@ -25,9 +70,135 @@ type ReviewPayload = {
   note?: string
 }
 
+/** One document row: icon, name, state pill, and the buttons that fit its state. */
+function DocumentRow({
+  slot,
+  busy,
+  certificateBusy,
+  onDownloadCertificate,
+  onUpload,
+  onRequest,
+  onAccept,
+  onReject,
+}: {
+  slot: ClaimDocumentSlot
+  busy: boolean
+  certificateBusy: boolean
+  /** Given only on the Motor Certificate row, and only when the user may read certificates. */
+  onDownloadCertificate?: () => void
+  onUpload: (file: File) => void
+  onRequest: () => void
+  onAccept: () => void
+  onReject: () => void
+}) {
+  const Icon = (slot.slotKey && SLOT_ICONS[slot.slotKey]) || FileText
+  const satisfied = isDocumentSatisfied(slot)
+  const awaitingReview = slot.state === 'received'
+
+  return (
+    <li className="flex flex-col gap-2 rounded-2xl border border-border/50 bg-background/60 p-3">
+      <div className="flex items-center gap-3">
+        <span
+          className={cn(
+            'flex size-9 shrink-0 items-center justify-center rounded-xl',
+            satisfied ? 'bg-[#0d1220] text-white' : 'bg-red-50 text-[#C20C0C]',
+          )}
+        >
+          <Icon className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold">
+            {slot.label}
+            {slot.mandatory && <span className="ml-1.5 text-[10px] font-bold uppercase text-[#C20C0C]">Required</span>}
+          </p>
+          <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <span className={cn('rounded-full border px-2 py-px text-[10px] font-semibold', pillTone[slot.state] ?? 'bg-muted')}>
+              {humanizeStatus(slot.state)}
+            </span>
+            <span className="truncate">
+              {slot.fileName ?? slot.requestNote ?? (satisfied ? 'On the policy' : 'No file yet')}
+            </span>
+          </p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {slot.templateUrl && (
+          <DocumentPopupLink className="mr-auto text-xs text-primary underline" href={slot.templateUrl}>
+            Template
+          </DocumentPopupLink>
+        )}
+        {slot.exampleUrl && (
+          <DocumentPopupLink className={cn('text-xs text-primary underline', !slot.templateUrl && 'mr-auto')} href={slot.exampleUrl}>
+            Sample
+          </DocumentPopupLink>
+        )}
+
+        {slot.downloadUrl && (
+          <>
+            <DocumentPopupLink
+              className={smallButton}
+              href={slot.downloadUrl}
+              aria-label={`View ${slot.label}`}
+            >
+              <Eye className="size-3.5" />
+            </DocumentPopupLink>
+            <DocumentPopupLink className={smallButton} href={slot.downloadUrl}>
+              <Download className="size-3.5" />
+              Download
+            </DocumentPopupLink>
+          </>
+        )}
+
+        {onDownloadCertificate && (
+          <button type="button" className={smallButton} disabled={certificateBusy} onClick={onDownloadCertificate}>
+            <Download className="size-3.5" />
+            {certificateBusy ? 'Opening…' : 'Download'}
+          </button>
+        )}
+
+        {awaitingReview && (
+          <>
+            <button type="button" className={smallButton} disabled={busy} onClick={onAccept}>
+              Accept
+            </button>
+            <button type="button" className={cn(smallButton, redOutline)} disabled={busy} onClick={onReject}>
+              Reject
+            </button>
+          </>
+        )}
+
+        {!satisfied && (
+          <>
+            {/* The label is the button; the real file input is hidden and uploads as soon as a file is picked. */}
+            <label className={smallButton}>
+              <Upload className="size-3.5" />
+              Upload
+              <input
+                type="file"
+                accept={fileAccept}
+                className="sr-only"
+                disabled={busy}
+                onChange={(event) => {
+                  const file = event.target.files?.[0]
+                  event.target.value = ''
+                  if (file) onUpload(file)
+                }}
+              />
+            </label>
+            <button type="button" className={cn(smallButton, redOutline)} onClick={onRequest}>
+              {slot.state === 'requested' ? 'Re-request' : 'Request'}
+            </button>
+          </>
+        )}
+      </div>
+    </li>
+  )
+}
+
 /**
- * Document slots as cards. Request / reject notes open in small dialogs
- * so the main page does not grow a long form.
+ * "Required documents": progress bar and one row per slot.
+ * Request and reject notes open in small dialogs so the page does not grow a long form.
  */
 export function ClaimDocuments({
   claim,
@@ -41,11 +212,25 @@ export function ClaimDocuments({
   onRequested: () => void
 }) {
   const [note, setNote] = useState('')
+  // Ids of the slots the clerk is about to request from the client.
   const [selected, setSelected] = useState<string[]>([])
-  const [files, setFiles] = useState<Record<string, File | null>>({})
   const [requestOpen, setRequestOpen] = useState(false)
   const [rejectTarget, setRejectTarget] = useState<string | null>(null)
   const [rejectNote, setRejectNote] = useState('')
+
+  // The policy certificate is a generated PDF, so it opens in a popup through the same endpoint
+  // the Motor Certificates page uses.
+  const { canModuleAction } = useCan()
+  const canViewCertificate = canModuleAction(MODULES.DMVIC_CERTIFICATE, 'read')
+  const certificateDownload = useMotorDocumentDownload((invoiceId) => `dmvic/motor/certificates/${invoiceId}`, 'Certificate')
+
+  const progress = documentsProgress(claim.documents)
+  const selectedLabels = claim.documents.filter((slot) => selected.includes(slot.id)).map((slot) => slot.label)
+
+  const openRequest = (ids: string[]) => {
+    setSelected(ids)
+    setRequestOpen(true)
+  }
 
   const upload = UseApiMutation<SubmitResponse, FormData>({
     url: (formData) => {
@@ -104,128 +289,78 @@ export function ClaimDocuments({
   })
 
   return (
-    <ClaimSurface className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">Documents</h2>
-        <Button
+    <ClaimSurface rounded="3xl" padding="md" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-lg font-bold">
+            Required <span className="text-[#C20C0C]">documents</span>
+          </h3>
+          <p className="text-sm text-muted-foreground">Approve client uploads or request what is missing.</p>
+        </div>
+        <button
           type="button"
-          variant="outline"
-          className="rounded-xl"
-          disabled={selected.length === 0}
-          onClick={() => setRequestOpen(true)}
+          className={cn(buttonVariants({ size: 'sm' }), 'rounded-full bg-[#C20C0C] px-4 text-xs hover:bg-[#a00a0a]')}
+          disabled={progress.toRequest.length === 0}
+          onClick={() => openRequest(progress.toRequest.map((slot) => slot.id))}
         >
-          Request selected ({selected.length})
-        </Button>
+          <Send className="size-3.5" />
+          Request pending ({progress.toRequest.length})
+        </button>
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-muted-foreground">
+            <span className="font-bold text-foreground">{progress.linked} of {progress.total}</span> documents linked
+          </span>
+          <span className="font-semibold text-muted-foreground">{progress.percent}%</span>
+        </div>
+        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={progress.percent} aria-valuemin={0} aria-valuemax={100}>
+          <div className="h-full rounded-full bg-[#C20C0C]" style={{ width: `${progress.percent}%` }} />
+        </div>
       </div>
 
       {claim.documents.length === 0 && (
         <p className="text-sm text-muted-foreground">No document slots on this claim yet.</p>
       )}
 
-      <ClaimGrid className="md:grid-cols-2 xl:grid-cols-2">
+      <ul className="flex flex-col gap-2">
         {claim.documents.map((slot) => (
-          <ClaimSurface key={slot.id} padding="sm" className="flex break-inside-avoid flex-col gap-3 bg-background/60">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="font-medium">{slot.label}</p>
-              <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                {humanizeStatus(slot.state)}
-              </span>
-              {slot.mandatory && <span className="text-xs font-semibold text-red-600">Required</span>}
-            </div>
-            {slot.requestNote && <p className="text-sm text-muted-foreground">{slot.requestNote}</p>}
-            {slot.fileName && <p className="text-sm">{slot.fileName}</p>}
-            {(slot.downloadUrl || slot.templateUrl || slot.exampleUrl) && (
-              <div className="flex flex-wrap gap-3">
-                {slot.downloadUrl && (
-                  <a className="text-sm text-primary underline" href={slot.downloadUrl} target="_blank" rel="noreferrer">
-                    Download
-                  </a>
-                )}
-                {slot.templateUrl && (
-                  <a className="text-sm text-primary underline" href={slot.templateUrl} target="_blank" rel="noreferrer">
-                    Download template
-                  </a>
-                )}
-                {slot.exampleUrl && (
-                  <a className="text-sm text-primary underline" href={slot.exampleUrl} target="_blank" rel="noreferrer">
-                    Download sample
-                  </a>
-                )}
-              </div>
-            )}
-            <input
-              type="file"
-              accept={fileAccept}
-              className="text-sm"
-              onChange={(event) => {
-                const file = event.target.files?.[0] ?? null
-                setFiles((current) => ({ ...current, [slot.id]: file }))
-              }}
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="rounded-lg"
-                disabled={!files[slot.id] || upload.isPending}
-                onClick={() => {
-                  const file = files[slot.id]
-                  if (!file) return
-                  const formData = new FormData()
-                  formData.append('_expected_document_id', slot.id)
-                  formData.append('files[]', file)
-                  upload.mutate(formData)
-                }}
-              >
-                Upload
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="rounded-lg"
-                disabled={review.isPending}
-                onClick={() => review.mutate({ documentId: slot.id, decision: 'accepted' })}
-              >
-                Accept
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="rounded-lg"
-                disabled={review.isPending}
-                onClick={() => {
-                  setRejectTarget(slot.id)
-                  setRejectNote('')
-                }}
-              >
-                Reject
-              </Button>
-              <Label className="flex items-center gap-2 font-normal">
-                <Checkbox
-                  checked={selected.includes(slot.id)}
-                  onCheckedChange={(checked) => {
-                    setSelected((current) => (
-                      checked ? [...current, slot.id] : current.filter((id) => id !== slot.id)
-                    ))
-                  }}
-                />
-                Request
-              </Label>
-            </div>
-          </ClaimSurface>
+          <DocumentRow
+            key={slot.id}
+            slot={slot}
+            busy={upload.isPending || review.isPending}
+            onUpload={(file) => {
+              const formData = new FormData()
+              formData.append('_expected_document_id', slot.id)
+              formData.append('files[]', file)
+              upload.mutate(formData)
+            }}
+            certificateBusy={certificateDownload.isPending}
+            // Only people allowed to read certificates get the button (same rule as the claim search card).
+            onDownloadCertificate={
+              canViewCertificate && slot.certificateInvoiceId
+                ? () => certificateDownload.mutate(slot.certificateInvoiceId!)
+                : undefined
+            }
+            onRequest={() => openRequest([slot.id])}
+            onAccept={() => review.mutate({ documentId: slot.id, decision: 'accepted' })}
+            onReject={() => {
+              setRejectTarget(slot.id)
+              setRejectNote('')
+            }}
+          />
         ))}
-      </ClaimGrid>
+      </ul>
 
-      {/* Request note dialog — only when clerk picked slots */}
+      {/* Request note dialog */}
       <Dialog open={requestOpen} onOpenChange={setRequestOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Request documents</DialogTitle>
           </DialogHeader>
           <div className="grid gap-3 py-2">
+            <p className="text-sm text-muted-foreground">Asking the client for: {selectedLabels.join(', ') || '—'}</p>
             <Label htmlFor="request-note">Request note</Label>
             <Textarea
               id="request-note"
