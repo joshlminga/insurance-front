@@ -1139,6 +1139,158 @@ export function readCreatedClaim(body: JsonBody | null | undefined): { claimNumb
   }
 }
 
+/** What the "Claim registered" screen shows. Built from the full claim the register call returns. */
+export type RegisteredClaim = {
+  claimNumber: string
+  uuid: string | null
+  status: string | null
+  statusLabel: string | null
+  /** YYYY-MM-DD */
+  dueDate: string | null
+  claimedAmount: number | null
+  currency: string
+  handlerName: string | null
+  claimantName: string | null
+  claimantEmail: string | null
+  claimTypeName: string | null
+  lossDate: string | null
+  notifiedOrgDate: string | null
+  notifiedInsurerDate: string | null
+  policyNumber: string | null
+  insurerName: string | null
+  /** The insurer's claims email, or null when none is set in Claims settings. */
+  insurerEmail: string | null
+  registration: string | null
+  vehicleLabel: string | null
+  /** 'have_documents' or 'no_documents' */
+  documentMode: string | null
+  documents: { received: number; total: number }
+  /** Labels of the documents that are still missing. */
+  pendingDocuments: string[]
+  /** The acknowledgement email log row, or null when none was logged. */
+  acknowledgement: { to: string | null; subject: string | null; sentAt: string | null; status: string | null } | null
+  registeredBy: string | null
+  /** ISO time the claim was created. */
+  registeredAt: string | null
+}
+
+const SATISFIED_DOCUMENT_STATES = ['linked', 'received', 'accepted']
+
+/**
+ * Reads the register response (`data.claim`, the same shape as GET claims/{uuid}).
+ * Never fails: a thin response (no claim object, no number) gives "Claim saved" and empty fields,
+ * so the success screen still shows.
+ */
+export function normalizeRegisteredClaim(body: JsonBody | null | undefined): RegisteredClaim {
+  const data = isRecord(body?.data) ? body.data : null
+  const claim = data && isRecord(data.claim) ? data.claim : null
+  const claimNumber = pickString(data, ['claim_number']) ?? pickString(claim, ['claim_number']) ?? 'Claim saved'
+
+  const record = claim ?? {}
+  const policy = isRecord(record.policy) ? record.policy : null
+  const vehicle = isRecord(record.vehicle) ? record.vehicle : null
+  const claimant = isRecord(record.claimant) ? record.claimant : null
+  const tat = isRecord(record.tat) ? record.tat : null
+  const documents = Array.isArray(record.documents) ? record.documents.filter(isRecord) : []
+  const emails = Array.isArray(record.emails) ? record.emails.filter(isRecord) : []
+
+  const isSatisfied = (document: Record<string, unknown>) =>
+    SATISFIED_DOCUMENT_STATES.includes(pickString(document, ['state']) ?? '')
+
+  const acknowledgementRow = emails.find((row) => pickString(row, ['template']) === 'acknowledgement')
+  const recipients = acknowledgementRow && Array.isArray(acknowledgementRow.to) ? acknowledgementRow.to : []
+
+  const make = pickString(vehicle, ['make']) ?? pickString(policy, ['make'])
+  const model = pickString(vehicle, ['model']) ?? pickString(policy, ['model'])
+
+  return {
+    claimNumber,
+    uuid: pickString(record, ['uuid']),
+    status: pickString(record, ['status']),
+    statusLabel: pickString(record, ['status_label']),
+    dueDate: dateOnly(pickString(tat, ['due_date'])),
+    claimedAmount: pickNumber(record, ['claimed_amount']),
+    currency: pickString(record, ['currency']) ?? 'KES',
+    handlerName: personName(record, ['handler']),
+    claimantName: pickString(claimant, ['name']),
+    claimantEmail: pickString(claimant, ['email']),
+    claimTypeName: personName(record, ['claim_type']),
+    lossDate: dateOnly(pickString(record, ['loss_date'])),
+    notifiedOrgDate: dateOnly(pickString(record, ['notified_to_organization_date'])),
+    notifiedInsurerDate: dateOnly(pickString(record, ['notified_to_insurer_date'])),
+    policyNumber: pickString(policy, ['policy_number']),
+    insurerName: pickString(record, ['insurer_name']),
+    insurerEmail: pickString(record, ['insurer_email']),
+    registration: pickString(vehicle, ['registration_number']),
+    vehicleLabel: [make, model].filter(Boolean).join(' ') || null,
+    documentMode: pickString(record, ['document_mode']),
+    documents: {
+      received: documents.filter(isSatisfied).length,
+      total: documents.length,
+    },
+    pendingDocuments: documents
+      .filter((document) => !isSatisfied(document))
+      .map((document) => pickString(document, ['label']) ?? 'Document'),
+    acknowledgement: acknowledgementRow
+      ? {
+        to: typeof recipients[0] === 'string' ? recipients[0] : null,
+        subject: pickString(acknowledgementRow, ['subject']),
+        sentAt: pickString(acknowledgementRow, ['created_at']),
+        status: pickString(acknowledgementRow, ['status']),
+      }
+      : null,
+    registeredBy: personName(record, ['reported_by']),
+    registeredAt: pickString(record, ['created_at']),
+  }
+}
+
+/**
+ * Splits "CL-ACENTRIA-MTR-12/2026/00002" into the prefix and the part after the last dash,
+ * so the screen can colour the sequence red. No dash means everything is the prefix.
+ */
+export function splitClaimNumber(claimNumber: string): { prefix: string; sequence: string } {
+  const cut = claimNumber.lastIndexOf('-')
+  if (cut === -1) return { prefix: claimNumber, sequence: '' }
+  return { prefix: claimNumber.slice(0, cut + 1), sequence: claimNumber.slice(cut + 1) }
+}
+
+/** An ISO time as Nairobi date parts: { date: '2026-12-02', time: '21:14', weekday: 'Wed' }. Bad input gives null. */
+export function nairobiDateTime(iso: string | null | undefined): { date: string; time: string; weekday: string } | null {
+  if (!iso) return null
+  const moment = new Date(iso)
+  if (Number.isNaN(moment.getTime())) return null
+
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Nairobi',
+    weekday: 'short',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(moment)
+  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? ''
+
+  return {
+    date: `${pick('year')}-${pick('month')}-${pick('day')}`,
+    time: `${pick('hour')}:${pick('minute')}`,
+    weekday: pick('weekday'),
+  }
+}
+
+/** "21:14" in Nairobi time. Empty or bad input gives "—". */
+export function formatClaimTime(iso: string | null | undefined): string {
+  return nairobiDateTime(iso)?.time ?? '—'
+}
+
+/** "Wed 02 Dec 2026 · 21:14" for the audit line. Empty or bad input gives "—". */
+export function formatClaimStamp(iso: string | null | undefined): string {
+  const parts = nairobiDateTime(iso)
+  if (!parts) return '—'
+  return `${parts.weekday} ${formatDayMonthYear(parts.date)} · ${parts.time}`
+}
+
 export function readCreatedTypeId(body: JsonBody | null | undefined): string | null {
   const record = readRecord(body, ['claim_type', 'type'])
   return pickString(record, ['id'])

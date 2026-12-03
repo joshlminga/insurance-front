@@ -1,8 +1,7 @@
 import { MODULES } from '@/auth/module-keys'
 import { useBypassOrgLocation } from '@/auth/use-bypass-org-location'
 import { useCan } from '@/auth/useCan'
-import { BypassOrgLocationPicker, EmptyState, PageHeader } from '@/components/shared'
-import { buttonVariants } from '@/components/ui/button'
+import { BypassOrgLocationPicker, EmptyState } from '@/components/shared'
 import { Button } from '@/dev/core'
 import { UseApiQuery } from '@/hooks/hooks'
 import type { SubmitResponse } from '@/types/types'
@@ -13,17 +12,18 @@ import {
   readPaginated,
   summarizeSearchHits,
   type PolicySearchHit,
+  type RegisteredClaim,
 } from '@/utils/claims'
-import { EROUTES, claimsDetailPath } from '@/utils/enums'
 import { extractErrorMessage } from '@/utils/helpers'
 import { useMotorDocumentDownload } from '@/utils/motor-document-download'
-import { Building2, LayoutDashboard, List } from 'lucide-react'
+import { Building2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { ClaimSurface, claimsPageClass } from './claim-ui'
 import { CLAIMS_ORG_STORAGE_KEY } from './claims-org'
 import { rememberSearch } from './dashboard/recent-searches'
 import { ClaimRegisterForm } from './new/register-form'
+import { RegisteredView } from './new/registered-view'
 import { ClientCard } from './search/client-card'
 import { CoverTimeline } from './search/cover-timeline'
 import { OneActiveNote } from './search/one-active-note'
@@ -53,7 +53,7 @@ export function ClaimsMotorPage() {
   const [step, setStep] = useState<Step>('search')
   const [certificateId, setCertificateId] = useState<string | null>(null)
   const [registrationHint, setRegistrationHint] = useState<string | null>(null)
-  const [created, setCreated] = useState<{ claimNumber: string; uuid: string | null } | null>(null)
+  const [created, setCreated] = useState<RegisteredClaim | null>(null)
 
   // The search term is read from the address bar: /claims/register?term=KDP936S
   // (the dashboard search box sends the clerk here the same way).
@@ -119,28 +119,7 @@ export function ClaimsMotorPage() {
 
   return (
     <div className={claimsPageClass}>
-      {/* The register form (step 'form') brings its own hero and breadcrumb. */}
-      {step === 'done' && (
-        <PageHeader
-          title="Log a motor claim"
-          description="Review the cover, then register the claim."
-          actions={[
-            {
-              icon: LayoutDashboard,
-              label: 'Dashboard',
-              variant: 'outline',
-              href: EROUTES.CLAIMS,
-            },
-            {
-              icon: List,
-              label: 'View all claims',
-              variant: 'outline',
-              href: EROUTES.CLAIMS_LIST,
-            },
-          ]}
-        />
-      )}
-
+      {/* The search, register and success screens each bring their own hero and breadcrumb. */}
       {isBypass ? (
         <ClaimSurface padding="sm">
           <BypassOrgLocationPicker
@@ -161,34 +140,15 @@ export function ClaimsMotorPage() {
       ) : (
         <>
           {step === 'done' && created && (
-            <ClaimSurface rounded="3xl" padding="lg" className="text-center sm:text-left">
-              <p className="text-sm text-muted-foreground">Claim registered</p>
-              <p className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
-                {created.claimNumber}
-              </p>
-              <div className="mt-6 flex flex-wrap justify-center gap-2 sm:justify-start">
-                {created.uuid && (
-                  <Link className={buttonVariants()} to={claimsDetailPath(created.uuid)}>
-                    Open claim
-                  </Link>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setCreated(null)
-                    setCertificateId(null)
-                    clearSearch()
-                    setStep('search')
-                  }}
-                >
-                  Register another
-                </Button>
-                <Link className={buttonVariants({ variant: 'outline' })} to={EROUTES.CLAIMS_LIST}>
-                  View all claims
-                </Link>
-              </div>
-            </ClaimSurface>
+            <RegisteredView
+              claim={created}
+              onRegisterAnother={() => {
+                setCreated(null)
+                setCertificateId(null)
+                clearSearch()
+                setStep('search')
+              }}
+            />
           )}
 
           {step === 'search' && (

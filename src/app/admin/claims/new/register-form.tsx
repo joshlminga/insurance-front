@@ -14,8 +14,9 @@ import {
   normalizeClaimTypes,
   normalizeHandlers,
   normalizePolicy,
-  readCreatedClaim,
+  normalizeRegisteredClaim,
   readCreatedTypeId,
+  type RegisteredClaim,
   slotsForClaimType,
   todayInNairobi,
   type PolicySnapshot,
@@ -83,7 +84,7 @@ export function ClaimRegisterForm({
   /** Super-admin location header so create/types/handlers stay in the same org. */
   orgContextHeaders?: Record<string, string>
   onBack: () => void
-  onCreated: (result: { claimNumber: string; uuid: string | null }) => void
+  onCreated: (result: RegisteredClaim) => void
 }) {
   const orgConfig = orgContextHeaders ? { headers: orgContextHeaders } : undefined
   const locationId = orgContextHeaders?.['X-Organization-Location-Id'] ?? null
@@ -195,13 +196,9 @@ export function ClaimRegisterForm({
     },
     mutationOptions: {
       onSuccess: (response) => {
-        const created = readCreatedClaim(response)
         ShowToast.success(response.message || 'Claim registered')
         draft.clear()
-        onCreated({
-          claimNumber: created.claimNumber || 'Claim saved',
-          uuid: created.uuid,
-        })
+        onCreated(normalizeRegisteredClaim(response))
       },
       onError: (error) => ShowToast.error(extractErrorMessage(error)),
     },

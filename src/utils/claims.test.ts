@@ -27,6 +27,11 @@ import {
   normalizeRegistration,
   normalizeRequirements,
   readCreatedClaim,
+  formatClaimStamp,
+  formatClaimTime,
+  nairobiDateTime,
+  normalizeRegisteredClaim,
+  splitClaimNumber,
   readGateBanners,
   resolveTatBadge,
   todayInNairobi,
@@ -536,6 +541,119 @@ describe('readCreatedClaim', () => {
         claim: { uuid: 'claim-uuid', claim_number: 'CLM-99' },
       },
     })).toEqual({ claimNumber: 'CLM-99', uuid: 'claim-uuid' })
+  })
+})
+
+describe('normalizeRegisteredClaim', () => {
+  const fullBody = {
+    data: {
+      claim_number: 'CL-ACENTRIA-MTR-12/2026/00002',
+      claim: {
+        uuid: 'claim-uuid',
+        status: 'document_pending',
+        status_label: 'Document pending',
+        tat: { due_date: '2026-12-24' },
+        claimed_amount: '2000000.00',
+        currency: 'KES',
+        loss_date: '2026-11-30',
+        notified_to_organization_date: '2026-12-01',
+        notified_to_insurer_date: '2026-12-02',
+        document_mode: 'no_documents',
+        claimant: { name: 'Acentria Tech', email: 'tech@acentriagroup.com' },
+        handler: { id: 1, name: 'Josh Minga' },
+        reported_by: { id: 1, name: 'Josh Minga' },
+        claim_type: { id: 3, name: 'Flood' },
+        policy: { policy_number: 'Q-MTR-2026-000010' },
+        insurer_name: 'APA Insurance Limited',
+        insurer_email: 'claims@apa.example',
+        vehicle: { registration_number: 'KDP 936S', make: 'Mazda', model: 'Demio' },
+        documents: [
+          { label: 'Motor certificate', state: 'linked' },
+          { label: 'Driving licence', state: 'pending' },
+          { label: 'Repair estimate', state: 'requested' },
+          { label: 'Logbook', state: 'received' },
+        ],
+        emails: [
+          { template: 'status_update', to: ['x@y.com'], status: 'queued' },
+          {
+            template: 'acknowledgement',
+            to: ['tech@acentriagroup.com'],
+            subject: 'Claim acknowledgement & checklist',
+            status: 'queued',
+            created_at: '2026-12-02T18:14:00+00:00',
+          },
+        ],
+        created_at: '2026-12-02T18:14:00+00:00',
+      },
+    },
+  }
+
+  it('reads the claim, vehicle, documents and acknowledgement email', () => {
+    const claim = normalizeRegisteredClaim(fullBody)
+    expect(claim).toMatchObject({
+      claimNumber: 'CL-ACENTRIA-MTR-12/2026/00002',
+      uuid: 'claim-uuid',
+      dueDate: '2026-12-24',
+      claimedAmount: 2000000,
+      handlerName: 'Josh Minga',
+      claimTypeName: 'Flood',
+      policyNumber: 'Q-MTR-2026-000010',
+      insurerEmail: 'claims@apa.example',
+      vehicleLabel: 'Mazda Demio',
+      documents: { received: 2, total: 4 },
+      pendingDocuments: ['Driving licence', 'Repair estimate'],
+      registeredBy: 'Josh Minga',
+    })
+    expect(claim.acknowledgement).toEqual({
+      to: 'tech@acentriagroup.com',
+      subject: 'Claim acknowledgement & checklist',
+      sentAt: '2026-12-02T18:14:00+00:00',
+      status: 'queued',
+    })
+  })
+
+  it('copes with a response that has only the claim number', () => {
+    const claim = normalizeRegisteredClaim({ data: { claim_number: 'CLM-1' } })
+    expect(claim).toMatchObject({
+      claimNumber: 'CLM-1',
+      uuid: null,
+      handlerName: null,
+      insurerEmail: null,
+      acknowledgement: null,
+      documents: { received: 0, total: 0 },
+      pendingDocuments: [],
+    })
+  })
+
+  it('falls back to "Claim saved" without a claim number', () => {
+    expect(normalizeRegisteredClaim({ data: {} }).claimNumber).toBe('Claim saved')
+    expect(normalizeRegisteredClaim(null).claimNumber).toBe('Claim saved')
+  })
+})
+
+describe('splitClaimNumber', () => {
+  it('splits after the last dash', () => {
+    expect(splitClaimNumber('CL-ACENTRIA-MTR-12/2026/00002')).toEqual({
+      prefix: 'CL-ACENTRIA-MTR-',
+      sequence: '12/2026/00002',
+    })
+    expect(splitClaimNumber('CLM99')).toEqual({ prefix: 'CLM99', sequence: '' })
+  })
+})
+
+describe('Nairobi date and time helpers', () => {
+  it('shows the time in Nairobi (UTC+3)', () => {
+    expect(formatClaimTime('2026-12-02T18:14:00Z')).toBe('21:14')
+    expect(formatClaimTime('nonsense')).toBe('—')
+  })
+
+  it('builds the audit stamp with weekday', () => {
+    expect(formatClaimStamp('2026-12-02T18:14:00Z')).toBe('Wed 02 Dec 2026 · 21:14')
+    expect(formatClaimStamp(null)).toBe('—')
+  })
+
+  it('rolls the date over at Nairobi midnight', () => {
+    expect(nairobiDateTime('2026-12-02T22:30:00Z')?.date).toBe('2026-12-03')
   })
 })
 

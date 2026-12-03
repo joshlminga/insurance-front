@@ -22,7 +22,7 @@ type RegisterFooterProps = {
 
 const redButton = 'rounded-full bg-[#C20C0C] px-5 hover:bg-[#C20C0C]/90'
 
-/** The bar pinned to the bottom of the screen: back, a status line, Save draft and the main action. */
+/** The bar at the end of the page content (not floating): back, a status line, Save draft and the main action. */
 export function RegisterFooter({
   step,
   missingCount,
@@ -60,7 +60,7 @@ export function RegisterFooter({
   }
 
   return (
-    <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/60 bg-card px-4 py-3 shadow-lg">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/60 bg-card px-4 py-3 shadow-sm">
       <Button type="button" variant="outline" className="rounded-full" onClick={onBack}>
         <ArrowLeft className="size-4" />
         {step === 'details' ? 'Back to search' : 'Back to details'}
