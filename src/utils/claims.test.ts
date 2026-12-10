@@ -27,6 +27,7 @@ import {
   normalizeRegistration,
   normalizeRequirements,
   readCreatedClaim,
+  readEmailPreview,
   claimProgress,
   documentsProgress,
   emailLogCounts,
@@ -1026,5 +1027,39 @@ describe('normalizeDashboardClaimRow list fields', () => {
       tat: { due_date: '2026-10-01', badge: 'overdue', days_remaining: -4 },
     })
     expect(row).toMatchObject({ insurerName: 'APA Insurance', documentsReceived: 2, documentsTotal: 6, daysRemaining: -4 })
+  })
+})
+
+describe('readEmailPreview', () => {
+  it('reads the insurer flag and flattens document files into attachment options', () => {
+    const preview = readEmailPreview({
+      data: {
+        subject: 'Claim CL-1',
+        body: '<p>Hello</p>',
+        insurer_email_missing: true,
+        attachments: [
+          {
+            id: 7,
+            label: 'Repair estimate',
+            files: [
+              { id: 11, original_name: 'old.pdf', size: 1000, is_current: false },
+              { id: 12, original_name: 'new.pdf', size: 2000, is_current: true },
+            ],
+          },
+          { id: 8, label: 'Logbook', files: [] },
+          { id: 9, label: 'ID', files: [{ original_name: 'no-id.pdf', size: 10 }] },
+        ],
+      },
+    })
+    expect(preview?.insurerEmailMissing).toBe(true)
+    expect(preview?.attachments).toEqual([
+      { fileId: 12, documentLabel: 'Repair estimate', fileName: 'new.pdf', size: 2000, isCurrent: true },
+      { fileId: 11, documentLabel: 'Repair estimate', fileName: 'old.pdf', size: 1000, isCurrent: false },
+    ])
+  })
+
+  it('defaults to no attachments and a known insurer email when the keys are absent', () => {
+    const preview = readEmailPreview({ data: { subject: 'S', body: 'B' } })
+    expect(preview).toMatchObject({ insurerEmailMissing: false, attachments: [], warnings: [] })
   })
 })

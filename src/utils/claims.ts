@@ -343,11 +343,26 @@ export type InsurerClaimsContact = {
   claimsEmail: string
 }
 
+/** One uploaded claim file that can go out with an email. `fileId` is what the send endpoint takes in `attachment_ids`. */
+export type EmailAttachmentOption = {
+  fileId: number
+  documentLabel: string
+  fileName: string
+  size: number
+  isCurrent: boolean
+}
+
 export type EmailPreview = {
   subject: string
   body: string
   warnings: string[]
+  /** True when the claim's insurer has no claims email on file. */
+  insurerEmailMissing: boolean
+  attachments: EmailAttachmentOption[]
 }
+
+/** The API refuses emails whose attachments add up to more than this (config claims.email.max_attachment_bytes). */
+export const CLAIM_EMAIL_ATTACHMENT_LIMIT_BYTES = 20 * 1024 * 1024
 
 type JsonBody = {
   data?: unknown
@@ -1425,7 +1440,36 @@ export function readEmailPreview(body: JsonBody | null | undefined): EmailPrevie
   const warnings = Array.isArray(record.warnings)
     ? record.warnings.filter((item): item is string => typeof item === 'string')
     : []
-  return { subject: subject ?? '', body: message ?? '', warnings }
+  return {
+    subject: subject ?? '',
+    body: message ?? '',
+    warnings,
+    insurerEmailMissing: pickBool(record, ['insurer_email_missing']),
+    attachments: readEmailAttachmentOptions(record.attachments),
+  }
+}
+
+/** Flatten the preview's expected documents into their uploaded files, current files first within each document. */
+function readEmailAttachmentOptions(value: unknown): EmailAttachmentOption[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(isRecord).flatMap((document) => {
+    const documentLabel = pickString(document, ['label', 'name']) ?? 'Document'
+    const files = Array.isArray(document.files) ? document.files.filter(isRecord) : []
+    return files
+      .map((file): EmailAttachmentOption | null => {
+        const fileId = pickNumber(file, ['id'])
+        if (fileId === null) return null
+        return {
+          fileId,
+          documentLabel,
+          fileName: pickString(file, ['original_name', 'name', 'file_name']) ?? `File ${fileId}`,
+          size: pickNumber(file, ['size']) ?? 0,
+          isCurrent: pickBool(file, ['is_current'], true),
+        }
+      })
+      .filter((file): file is EmailAttachmentOption => file !== null)
+      .sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent))
+  })
 }
 
 export function normalizeRequirements(body: JsonBody | null | undefined): ClaimDocumentRequirement[] {

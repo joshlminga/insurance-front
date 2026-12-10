@@ -5,30 +5,35 @@ import { Button, ReuseableInput } from '@/dev/core'
 import { UseApiMutation, UseApiQuery } from '@/hooks/hooks'
 import type { SubmitResponse } from '@/types/types'
 import {
+  CLAIM_EMAIL_ATTACHMENT_LIMIT_BYTES,
   CLAIMS_API,
   normalizeTemplates,
   readEmailPreview,
   type ClaimDetail,
+  type EmailAttachmentOption,
 } from '@/utils/claims'
 import { EMETHODS } from '@/utils/constatnts'
 import { extractErrorMessage } from '@/utils/helpers'
 import { ShowToast } from '@/utils/utils'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
+  AlertTriangle,
   Banknote,
   Building2,
   Check,
   FileText,
   Mail,
   MailCheck,
+  Paperclip,
   PenLine,
   RefreshCw,
   Send,
   type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
+import { formatFileSize } from '../new/register-helpers'
 import { ClaimSurface, claimFieldClass } from '../claim-ui'
 
 const emailSchema = z.object({
@@ -152,6 +157,21 @@ export function ClaimEmail({
   const subject = useWatch({ control: form.control, name: 'subject' })
   const selected = templates.find((template) => template.type === selectedType)
   const appliedHint = useRef<string | null>(null)
+  /** Set from the latest preview. Until then the claim detail decides whether the insurer has an email. */
+  const [insurerEmailMissing, setInsurerEmailMissing] = useState(!claim.insurerClaimsEmail)
+  const [attachmentOptions, setAttachmentOptions] = useState<EmailAttachmentOption[]>([])
+  const [attachmentIds, setAttachmentIds] = useState<number[]>([])
+  const attachmentBytes = attachmentOptions
+    .filter((option) => attachmentIds.includes(option.fileId))
+    .reduce((total, option) => total + option.size, 0)
+  const attachmentsTooLarge = attachmentBytes > CLAIM_EMAIL_ATTACHMENT_LIMIT_BYTES
+  const insurerUnavailable = insurerEmailMissing || !claim.insurerClaimsEmail
+
+  const toggleAttachment = (fileId: number, checked: boolean) => {
+    setAttachmentIds((current) => (
+      checked ? [...new Set([...current, fileId])] : current.filter((id) => id !== fileId)
+    ))
+  }
 
   const preview = UseApiMutation<SubmitResponse, EmailPreviewPayload>({
     url: CLAIMS_API.emailPreview(claim.uuid),
@@ -166,6 +186,11 @@ export function ClaimEmail({
         }
         form.setValue('subject', next.subject)
         form.setValue('body', next.body)
+        setInsurerEmailMissing(next.insurerEmailMissing)
+        if (next.insurerEmailMissing) form.setValue('notify_insurer', false)
+        setAttachmentOptions(next.attachments)
+        // Keep ticked files that are still on the claim; drop any that were removed since the last preview.
+        setAttachmentIds((current) => current.filter((id) => next.attachments.some((option) => option.fileId === id)))
         if (next.warnings.length) ShowToast.error(next.warnings.join('\n'))
       },
       onError: (error) => ShowToast.error(extractErrorMessage(error)),
@@ -200,6 +225,7 @@ export function ClaimEmail({
       onSuccess: (response) => {
         ShowToast.success(response.message || 'Email sent')
         form.reset(emptyValues)
+        setAttachmentIds([])
         onSent()
       },
       onError: (error) => ShowToast.error(extractErrorMessage(error)),
@@ -318,13 +344,32 @@ export function ClaimEmail({
                 <RecipientChip
                   label={`Insurer${claim.insurerName ? ` · ${claim.insurerName}` : ''}`}
                   checked={field.value}
-                  disabled={!claim.insurerClaimsEmail}
-                  title={claim.insurerClaimsEmail ?? 'This insurer has no claims email. Type an address below instead.'}
+                  disabled={insurerUnavailable}
+                  title={insurerUnavailable
+                    ? 'This insurer has no claims email. Type an address below instead.'
+                    : claim.insurerClaimsEmail ?? undefined}
                   onChange={field.onChange}
                 />
               )}
             />
           </div>
+          {insurerEmailMissing && (
+            <p
+              role="alert"
+              className={cn(
+                'flex items-start gap-2 rounded-xl border px-3 py-2 text-xs',
+                selectedType === 'insurer_notification'
+                  ? 'border-red-200 bg-red-50 text-red-700'
+                  : 'border-amber-200 bg-amber-50 text-amber-800',
+              )}
+            >
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <span>
+                {claim.insurerName ?? 'The insurer'} has no claims email on file. Type their address under
+                {' '}Additional recipient, or add a claims email to the insurer&apos;s organisation.
+              </span>
+            </p>
+          )}
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
@@ -357,6 +402,46 @@ export function ClaimEmail({
           />
         </div>
 
+        {attachmentOptions.length > 0 && (
+          <div className="grid gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label>Attachments</Label>
+              <span className={cn('text-xs', attachmentsTooLarge ? 'font-semibold text-red-600' : 'text-muted-foreground')}>
+                {formatFileSize(attachmentBytes)} of 20 MB
+              </span>
+            </div>
+            <ul className="grid gap-1.5">
+              {attachmentOptions.map((option) => {
+                const checked = attachmentIds.includes(option.fileId)
+                return (
+                  <li key={option.fileId}>
+                    <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-border/70 bg-background px-3 py-2 text-xs hover:bg-muted/50">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-[#C20C0C]"
+                        checked={checked}
+                        onChange={(event) => toggleAttachment(option.fileId, event.target.checked)}
+                      />
+                      <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{option.fileName}</span>
+                        <span className="text-muted-foreground">
+                          {option.documentLabel}
+                          {!option.isCurrent && ' · older version'}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-muted-foreground">{formatFileSize(option.size)}</span>
+                    </label>
+                  </li>
+                )
+              })}
+            </ul>
+            {attachmentsTooLarge && (
+              <p className="text-xs text-red-600">Attachments are over the 20 MB email limit. Untick some files.</p>
+            )}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
             type="button"
@@ -373,7 +458,7 @@ export function ClaimEmail({
           <Button
             type="button"
             className="rounded-full bg-[#C20C0C] px-5 hover:bg-[#a00a0a] [&>span]:inline-flex [&>span]:items-center [&>span]:gap-2"
-            disabled={send.isPending || !subject}
+            disabled={send.isPending || !subject || attachmentsTooLarge}
             onClick={form.handleSubmit((values) => {
               const to = buildRecipients(values)
               if (!to.length) {
@@ -390,7 +475,7 @@ export function ClaimEmail({
                 cc: buildCc(values),
                 subject: values.subject.trim(),
                 body: values.body.trim(),
-                attachment_ids: [],
+                attachment_ids: attachmentIds,
                 offer_amount: values.offer_amount?.trim() || undefined,
               })
             })}
