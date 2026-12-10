@@ -6,7 +6,9 @@ import { UseApiQuery } from '@/hooks/hooks'
 import type { SubmitResponse } from '@/types/types'
 import {
   CLAIMS_API,
+  nextStatusLabel,
   normalizeClaimDetail,
+  type EmailPreview,
 } from '@/utils/claims'
 import { EROUTES } from '@/utils/enums'
 import { extractErrorMessage } from '@/utils/helpers'
@@ -32,6 +34,8 @@ import { EmailLogCard } from './email-log-card'
 export function ClaimsDetailPage() {
   const { uuid = '' } = useParams()
   const [emailHint, setEmailHint] = useState<string | null>(null)
+  /** Status update email returned by the last status change. `key` changes each time so the composer re-applies it. */
+  const [statusEmail, setStatusEmail] = useState<{ key: number; preview: EmailPreview } | null>(null)
   const {
     isBypass,
     selectedLocationId,
@@ -96,7 +100,14 @@ export function ClaimsDetailPage() {
             <>
               <ClaimHero
                 claim={claim}
-                actions={<ClaimActions claim={claim} orgContextHeaders={orgContextHeaders} onChanged={refresh} />}
+                actions={(
+                  <ClaimActions
+                    claim={claim}
+                    orgContextHeaders={orgContextHeaders}
+                    onChanged={refresh}
+                    onEmailPreview={(preview) => setStatusEmail({ key: Date.now(), preview })}
+                  />
+                )}
               />
 
               <ClaimKpis claim={claim} />
@@ -112,7 +123,7 @@ export function ClaimsDetailPage() {
                 />
                 <ClaimTimeline
                   history={claim.history}
-                  nextStatusLabel={claim.allowedNextStatuses[0]?.label ?? null}
+                  nextStatusLabel={nextStatusLabel(claim.status, claim.allowedNextStatuses)}
                 />
               </div>
 
@@ -121,6 +132,7 @@ export function ClaimsDetailPage() {
                 <ClaimEmail
                   claim={claim}
                   preferredTemplate={emailHint}
+                  statusEmail={statusEmail}
                   orgContextHeaders={orgContextHeaders}
                   onSent={refresh}
                 />

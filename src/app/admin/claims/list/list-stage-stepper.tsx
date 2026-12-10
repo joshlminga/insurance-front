@@ -20,7 +20,7 @@ export function ListStageStepper({
   }
 
   return (
-    <div className="grid grid-cols-2 overflow-hidden rounded-2xl border border-border/50 bg-card shadow-sm md:grid-cols-5">
+    <div className="grid grid-cols-2 overflow-hidden rounded-2xl border border-border/50 bg-card shadow-sm md:grid-cols-4 xl:grid-cols-6">
       {stages.map((stage, index) => {
         const active = selected === stage.key
         return (

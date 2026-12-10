@@ -1,29 +1,17 @@
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Label } from '@/components/ui/label'
-import { Button, ReusableSelect, ReusableSingleSelectApiInput, ReuseableInput } from '@/dev/core'
+import { Button, ReusableSingleSelectApiInput, ReuseableInput } from '@/dev/core'
 import { UseApiMutation } from '@/hooks/hooks'
 import type { SubmitResponse } from '@/types/types'
 import {
   CLAIMS_API,
-  confirmationMessage,
   earliestClaimNotificationDate,
   type ClaimDetail,
+  type EmailPreview,
 } from '@/utils/claims'
 import { EMETHODS } from '@/utils/constatnts'
 import { extractErrorMessage } from '@/utils/helpers'
@@ -34,6 +22,7 @@ import { useEffect, useState } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { claimFieldClass } from '../claim-ui'
+import { ClaimStatusDialog } from './claim-status-dialog'
 
 function makeDetailsSchema(lossDate: string | null, orgNotified: string | null) {
   return z.object({
@@ -63,15 +52,7 @@ function makeDetailsSchema(lossDate: string | null, orgNotified: string | null) 
   })
 }
 
-const statusSchema = z.object({
-  status: z.string().min(1, 'Choose the next status'),
-  reason: z.string().optional(),
-  notify_customer: z.boolean(),
-})
-
 type DetailsValues = z.infer<ReturnType<typeof makeDetailsSchema>>
-type StatusValues = z.infer<typeof statusSchema>
-type StatusPayload = StatusValues & { confirm_warnings?: boolean }
 
 type ActionDialog = 'details' | 'status' | null
 
@@ -85,21 +66,22 @@ const heroButton = 'h-9 rounded-full border px-4 text-xs font-semibold text-whit
 /**
  * Claim actions live behind buttons → dialogs so the detail page stays short.
  * The buttons are meant to sit inside the dark banner (ClaimHero `actions` slot).
- * Same API calls as before (PATCH claim, POST status, POST recheck).
+ * PATCH claim and POST recheck live here; the status change is ClaimStatusDialog.
  */
 export function ClaimActions({
   claim,
   orgContextHeaders,
   onChanged,
+  onEmailPreview,
 }: {
   claim: ClaimDetail
   orgContextHeaders?: Record<string, string>
   onChanged: () => void
+  /** Status update email built by the API after a status change, for the agent to review and send. */
+  onEmailPreview: (preview: EmailPreview) => void
 }) {
   const orgConfig = orgContextHeaders ? { headers: orgContextHeaders } : undefined
   const [dialog, setDialog] = useState<ActionDialog>(null)
-  const [confirmText, setConfirmText] = useState<string | null>(null)
-  const [pendingStatus, setPendingStatus] = useState<StatusValues | null>(null)
   const detailsSchema = makeDetailsSchema(claim.loss_date, claim.notifiedToOrganizationDate)
   const earliestNotice = earliestClaimNotificationDate(claim.loss_date)
   const orgNotified = claim.notifiedToOrganizationDate
@@ -109,10 +91,6 @@ export function ClaimActions({
   const detailsForm = useForm<DetailsValues>({
     resolver: zodResolver(detailsSchema),
     defaultValues: detailsFromClaim(claim),
-  })
-  const statusForm = useForm<StatusValues>({
-    resolver: zodResolver(statusSchema),
-    defaultValues: { status: '', reason: '', notify_customer: false },
   })
 
   useEffect(() => {
@@ -142,35 +120,6 @@ export function ClaimActions({
     },
   })
 
-  const changeStatus = UseApiMutation<SubmitResponse, StatusPayload>({
-    url: CLAIMS_API.status(claim.uuid),
-    method: EMETHODS.POST,
-    config: orgConfig,
-    mutationOptions: {
-      onSuccess: (response) => {
-        ShowToast.success(response.message || 'Status updated')
-        setConfirmText(null)
-        setPendingStatus(null)
-        statusForm.reset({ status: '', reason: '', notify_customer: false })
-        setDialog(null)
-        onChanged()
-      },
-      onError: (error, variables) => {
-        const warning = confirmationMessage(error)
-        if (warning && !variables.confirm_warnings) {
-          setPendingStatus({
-            status: variables.status,
-            reason: variables.reason,
-            notify_customer: variables.notify_customer,
-          })
-          setConfirmText(warning)
-          return
-        }
-        ShowToast.error(extractErrorMessage(error))
-      },
-    },
-  })
-
   const recheck = UseApiMutation<SubmitResponse, Record<string, never>>({
     url: CLAIMS_API.recheck(claim.uuid),
     method: EMETHODS.POST,
@@ -183,30 +132,6 @@ export function ClaimActions({
       onError: (error) => ShowToast.error(extractErrorMessage(error)),
     },
   })
-
-  const submitStatus = (values: StatusValues, confirmWarnings = false) => {
-    const next = values.status.toLowerCase()
-    const needsInsurerNumber = next.includes('approved') || next.includes('settled')
-    const typedNumber = detailsForm.getValues('insurer_claim_number')?.trim() ?? ''
-    const savedNumber = claim.insurer_claim_number?.trim() ?? ''
-    if (needsInsurerNumber && !typedNumber && !savedNumber) {
-      ShowToast.error('Add the insurer claim number before this status.')
-      setDialog('details')
-      return
-    }
-    if (needsInsurerNumber && typedNumber && typedNumber !== savedNumber) {
-      ShowToast.error('Save the insurer claim number before changing status.')
-      setDialog('details')
-      return
-    }
-    setPendingStatus(values)
-    changeStatus.mutate({
-      status: values.status,
-      reason: values.reason?.trim() || undefined,
-      notify_customer: values.notify_customer,
-      ...(confirmWarnings ? { confirm_warnings: true } : {}),
-    })
-  }
 
   return (
     <>
@@ -314,76 +239,21 @@ export function ClaimActions({
         </DialogContent>
       </Dialog>
 
-      {/* Move to next status */}
-      <Dialog open={dialog === 'status'} onOpenChange={(open) => { if (!open) setDialog(null) }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Change status</DialogTitle>
-          </DialogHeader>
-          <form
-            className="grid gap-3 py-2"
-            onSubmit={statusForm.handleSubmit((values) => submitStatus(values))}
-          >
-            <p className="text-sm text-muted-foreground">Current: {claim.status_label}</p>
-            {claim.allowedNextStatuses.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No further status changes from here.</p>
-            ) : (
-              <ReusableSelect
-                control={statusForm.control}
-                name="status"
-                label="Next status"
-                placeholder="Select a status"
-                options={claim.allowedNextStatuses}
-                required
-              />
-            )}
-            <ReuseableInput
-              control={statusForm.control}
-              name="reason"
-              label="Reason (optional)"
-              placeholder="Leave blank to use the default reason"
-              className={claimFieldClass}
-            />
-            <Controller
-              control={statusForm.control}
-              name="notify_customer"
-              render={({ field }) => (
-                <Label className="flex items-center gap-2 font-normal">
-                  <Checkbox checked={field.value} onCheckedChange={(checked) => field.onChange(Boolean(checked))} />
-                  Notify the customer
-                </Label>
-              )}
-            />
-            <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={() => setDialog(null)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={changeStatus.isPending || claim.allowedNextStatuses.length === 0}>
-                {changeStatus.isPending ? 'Updating…' : 'Update status'}
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <AlertDialog open={confirmText != null} onOpenChange={(open) => { if (!open) setConfirmText(null) }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Continue with this status?</AlertDialogTitle>
-            <AlertDialogDescription>{confirmText}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (pendingStatus) submitStatus(pendingStatus, true)
-              }}
-            >
-              Continue
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ClaimStatusDialog
+        claim={claim}
+        open={dialog === 'status'}
+        onOpenChange={(open) => setDialog(open ? 'status' : null)}
+        orgContextHeaders={orgContextHeaders}
+        insurerNumberPending={
+          (detailsForm.getValues('insurer_claim_number')?.trim() ?? '') !== (claim.insurer_claim_number?.trim() ?? '')
+        }
+        onNeedsInsurerNumber={(message) => {
+          ShowToast.error(message)
+          setDialog('details')
+        }}
+        onChanged={onChanged}
+        onEmailPreview={onEmailPreview}
+      />
     </>
   )
 }

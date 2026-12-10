@@ -33,7 +33,7 @@ function StageTiles({
   const biggest = Math.max(...stages.map((stage) => stage.count), 1)
 
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
       {stages.map((stage) => {
         const active = selected === stage.key
         return (
@@ -135,8 +135,8 @@ export function DashboardPipeline({
         {stages ? (
           <StageTiles stages={stages} selected={stage} onSelect={onStageChange} />
         ) : (
-          <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
-            {[0, 1, 2, 3, 4].map((index) => (
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((index) => (
               <Skeleton key={index} className="h-28 rounded-xl" />
             ))}
           </div>

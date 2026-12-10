@@ -1,6 +1,14 @@
 import { cn } from '@/lib/utils'
-import { formatClaimDateTime, humanizeStatus, type ClaimHistoryItem } from '@/utils/claims'
-import { History } from 'lucide-react'
+import {
+  formatClaimDateTime,
+  formatDayMonthYear,
+  formatKes,
+  humanizeStatus,
+  type ClaimHistoryItem,
+  type StatusDetailItem,
+  type StatusDetailSection,
+} from '@/utils/claims'
+import { History, Paperclip } from 'lucide-react'
 import { ClaimSurface } from '../claim-ui'
 import { handlerInitials } from '../new/register-helpers'
 
@@ -59,6 +67,10 @@ export function ClaimTimeline({
                 {humanizeStatus(item.toStatus)}
               </p>
               {item.reason && <p className="text-xs text-muted-foreground">{item.reason}</p>}
+              {item.details.length > 0 && <StatusDetails sections={item.details} />}
+              {item.description && (
+                <p className="mt-1 whitespace-pre-line rounded-lg bg-muted/50 px-2.5 py-1.5 text-xs">{item.description}</p>
+              )}
               {item.userName && (
                 <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium">
                   <span className="flex size-5 items-center justify-center rounded-full bg-muted text-[9px] font-bold">
@@ -81,4 +93,47 @@ export function ClaimTimeline({
       </ol>
     </ClaimSurface>
   )
+}
+
+/** Values saved with a status change: assessor details, dates, files, the missing-documents list. */
+function StatusDetails({ sections }: { sections: StatusDetailSection[] }) {
+  return (
+    <div className="mt-1 grid gap-1.5">
+      {sections.map((section) => (
+        <div key={section.key} className="grid gap-0.5 text-xs">
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">{section.label}</p>
+          {section.items.map((item) => <StatusDetailValue key={item.key} item={item} />)}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function StatusDetailValue({ item }: { item: StatusDetailItem }) {
+  switch (item.type) {
+    case 'automated_list':
+      return (
+        <ol className="list-decimal pl-4">
+          {item.value.map((entry) => <li key={entry.expectedDocumentId}>{entry.label}</li>)}
+        </ol>
+      )
+    case 'file':
+      return (
+        <p>
+          <span className="text-muted-foreground">{item.label}: </span>
+          {item.value.downloadUrl ? (
+            <a href={item.value.downloadUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium underline">
+              <Paperclip className="size-3" />
+              {item.value.fileName}
+            </a>
+          ) : item.value.fileName}
+        </p>
+      )
+    case 'number':
+      return <p><span className="text-muted-foreground">{item.label}: </span>{formatKes(item.value)}</p>
+    case 'date':
+      return <p><span className="text-muted-foreground">{item.label}: </span>{formatDayMonthYear(item.value)}</p>
+    default:
+      return <p><span className="text-muted-foreground">{item.label}: </span>{item.value}</p>
+  }
 }

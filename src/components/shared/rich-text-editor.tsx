@@ -1,5 +1,8 @@
 import { cn } from '@/lib/utils'
-import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
+import { Extension } from '@tiptap/core'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { Bold, Italic, Link2, List, ListOrdered, Underline } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
@@ -11,6 +14,12 @@ type RichTextEditorProps = {
   onChange: (html: string) => void
   id?: string
   className?: string
+  /** Optional note shown on the right of the toolbar (for example merge-field help). */
+  toolbarHint?: string
+  /** Hands the parent the Tiptap editor once it exists, for example to insert text at the cursor. */
+  onReady?: (editor: Editor) => void
+  /** Called when the editor gains focus. */
+  onFocus?: () => void
 }
 
 /** One toolbar button. `active` paints it red while the cursor sits inside bold/italic/etc. */
@@ -45,11 +54,59 @@ function ToolbarButton({
 }
 
 /**
+ * Paints {{merge_fields}} in red without changing the saved HTML.
+ * Think of it as a highlighter that sits on top of the text.
+ */
+const MergeFieldHighlight = Extension.create({
+  name: 'mergeFieldHighlight',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('mergeFieldHighlight'),
+        props: {
+          decorations(state) {
+            const decorations: Decoration[] = []
+            const pattern = /\{\{\s*[a-z0-9_]+\s*\}\}/gi
+
+            state.doc.descendants((node, pos) => {
+              if (!node.isText || !node.text) {
+                return
+              }
+
+              let match: RegExpExecArray | null
+              while ((match = pattern.exec(node.text)) !== null) {
+                const from = pos + match.index
+                const to = from + match[0].length
+                decorations.push(
+                  Decoration.inline(from, to, {
+                    class: 'rounded bg-red-50 px-0.5 font-mono text-[13px] text-[#C20C0C]',
+                  }),
+                )
+              }
+            })
+
+            return DecorationSet.create(state.doc, decorations)
+          },
+        },
+      }),
+    ]
+  },
+})
+
+/**
  * A small rich-text box built on Tiptap (a React editor library).
  * It only offers what the claims email API keeps: bold, italic, underline, links and lists.
  * Think of it as a <textarea> that reads and writes an HTML string.
  */
-export function RichTextEditor({ value, onChange, id, className }: RichTextEditorProps) {
+export function RichTextEditor({
+  value,
+  onChange,
+  id,
+  className,
+  toolbarHint,
+  onReady,
+  onFocus,
+}: RichTextEditorProps) {
   const editor = useEditor({
     // StarterKit is a bundle of editor features. We switch off the ones the email cannot show.
     extensions: [
@@ -62,6 +119,7 @@ export function RichTextEditor({ value, onChange, id, className }: RichTextEdito
         strike: false,
         link: { openOnClick: false },
       }),
+      MergeFieldHighlight,
     ],
     content: value,
     editorProps: {
@@ -76,7 +134,14 @@ export function RichTextEditor({ value, onChange, id, className }: RichTextEdito
     onUpdate: ({ editor: current }) => {
       onChange(current.isEmpty ? '' : current.getHTML())
     },
+    onFocus: () => onFocus?.(),
   })
+
+  useEffect(() => {
+    if (editor) onReady?.(editor)
+    // Only when the editor instance changes; onReady is usually an inline callback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor])
 
   // Which formats are on at the cursor right now (so the buttons can light up).
   const active = useEditorState({
@@ -135,6 +200,9 @@ export function RichTextEditor({ value, onChange, id, className }: RichTextEdito
         <ToolbarButton label="Numbered list" active={active?.orderedList ?? false} onClick={() => editor.chain().focus().toggleOrderedList().run()}>
           <ListOrdered className="size-3.5" />
         </ToolbarButton>
+        {toolbarHint ? (
+          <span className="ml-auto px-2 text-xs text-muted-foreground">{toolbarHint}</span>
+        ) : null}
       </div>
       <EditorContent editor={editor} />
     </div>

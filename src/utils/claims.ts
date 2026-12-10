@@ -18,6 +18,7 @@ export const CLAIMS_API = {
   dashboard: 'claims/dashboard',
   claim: (uuid: string) => `claims/${uuid}`,
   status: (uuid: string) => `claims/${uuid}/status`,
+  statusCatalog: 'claims/status-catalog',
   recheck: (uuid: string) => `claims/${uuid}/recheck`,
   documentUpload: (uuid: string, expectedDocumentId: number | string) =>
     `claims/${uuid}/documents/${expectedDocumentId}/files`,
@@ -25,10 +26,12 @@ export const CLAIMS_API = {
   documentReview: (uuid: string, documentId: number | string) =>
     `claims/${uuid}/documents/${documentId}/review`,
   settings: 'claims/settings',
+  settingsInsurers: 'claims/settings/insurers',
   requirements: 'claims/document-requirements',
   requirement: (id: number | string) => `claims/document-requirements/${id}`,
   templates: 'claims/email-templates',
   template: (type: string) => `claims/email-templates/${encodeURIComponent(type)}`,
+  templateTest: (type: string) => `claims/email-templates/${encodeURIComponent(type)}/test`,
   emails: (uuid: string) => `claims/${uuid}/emails`,
   emailPreview: (uuid: string) => `claims/${uuid}/emails/preview`,
 } as const
@@ -72,12 +75,18 @@ export function formatClaimDisplayDate(value: string | null | undefined): string
 export const CLAIM_STATUS_FILTERS = [
   { value: 'all', label: 'All statuses' },
   { value: 'registration_hold', label: 'Registration Hold' },
-  { value: 'document_pending', label: 'Document Pending' },
+  { value: 'document_pending', label: 'Documents Incomplete – Awaiting' },
   { value: 'claim_notified', label: 'Claim Notified' },
   { value: 'submitted_to_insurer', label: 'Submitted to Insurer' },
+  { value: 'assessment_scheduled', label: 'Assessment / Inspection Scheduled' },
+  { value: 'assessment_report_received', label: 'Assessment Report Received' },
+  { value: 'under_investigation', label: 'Under Insurer Investigation' },
   { value: 'approved', label: 'Approved' },
+  { value: 'repair_in_progress', label: 'Repair in Progress' },
+  { value: 'repair_completed', label: 'Repair Completed – Vehicle Released' },
+  { value: 'vehicle_write_off', label: 'Vehicle Write-off' },
   { value: 'declined', label: 'Declined' },
-  { value: 'settled', label: 'Settled' },
+  { value: 'settled', label: 'Claim Closed' },
   { value: 'reopened', label: 'Claim Reopened' },
 ] as const
 
@@ -247,13 +256,75 @@ export type ClaimDocumentSlot = {
   certificateInvoiceId: string | null
 }
 
+/** One value saved with a status change. `value` shape depends on `type` (see StatusDetailItem). */
+export type StatusDetailItem =
+  | { key: string; label: string; type: 'text' | 'date'; value: string }
+  | { key: string; label: string; type: 'number'; value: number }
+  | { key: string; label: string; type: 'file'; value: { fileId: number; fileName: string; downloadUrl: string | null } }
+  | { key: string; label: string; type: 'automated_list'; value: { expectedDocumentId: number; label: string }[] }
+
+export type StatusDetailSection = {
+  key: string
+  label: string
+  items: StatusDetailItem[]
+}
+
 export type ClaimHistoryItem = {
   id: string
   fromStatus: string | null
   toStatus: string
   reason: string | null
+  /** Catalog reason code, null for free-text reasons. */
+  reasonCode: string | null
+  /** Agent notes sent in the status email. */
+  description: string | null
+  /** Detail sections filled in for the reason (assessor details, files, missing documents). */
+  details: StatusDetailSection[]
   at: string | null
   userName: string | null
+}
+
+/** Field types the status catalog uses (config claims.status_reasons on the API). */
+export type StatusFieldType = 'text' | 'date' | 'file' | 'number' | 'automated_list'
+
+export type StatusField = {
+  type: StatusFieldType
+  key: string
+  label: string
+  required: boolean
+  placeholder: string | null
+  currency: string | null
+}
+
+export type StatusSection = {
+  key: string
+  label: string
+  fields: StatusField[]
+}
+
+export type StatusReason = {
+  code: string
+  label: string
+  sections: StatusSection[]
+}
+
+export type StatusCatalog = {
+  /** Reasons per status value. Statuses with no reasons take a free-text reason. */
+  reasons: Record<string, StatusReason[]>
+  description: {
+    label: string
+    required: boolean
+    maxLength: number
+    placeholder: string
+    helpText: string
+  }
+}
+
+/** A document the claim still needs, shown as the read-only list on "Missing document(s) flagged". */
+export type MissingDocument = {
+  id: string
+  label: string
+  mandatory: boolean
 }
 
 export type ClaimDetail = ClaimListRow & {
@@ -285,6 +356,7 @@ export type ClaimDetail = ClaimListRow & {
   registeredAt: string | null
   allowedNextStatuses: { value: string; label: string }[]
   documents: ClaimDocumentSlot[]
+  missingDocuments: MissingDocument[]
   history: ClaimHistoryItem[]
   emails: ClaimEmailLog[]
   banners: GateBanner[]
@@ -323,6 +395,26 @@ export type ClaimEmailTemplate = {
   subject: string
   body: string
   placeholders: string[]
+  /** True when this organisation saved its own wording over the system default. */
+  isOverride: boolean
+}
+
+/** One insurer row in the Claims settings sidebar (GET claims/settings/insurers). */
+export type ClaimSettingsInsurer = {
+  id: string
+  name: string
+  country: string | null
+  /** Empty string when no valid claims inbox is saved. */
+  claimsEmail: string
+  /** Optional CC addresses copied when a notice goes to this insurer. */
+  claimsCc: string[]
+  requirementsCount: number
+  openClaimsCount: number
+}
+
+export type ClaimSettingsInsurers = {
+  insurers: ClaimSettingsInsurer[]
+  totals: { insurers: number; emailsSet: number }
 }
 
 export type ClaimDocumentRequirement = {
@@ -359,6 +451,10 @@ export type EmailPreview = {
   /** True when the claim's insurer has no claims email on file. */
   insurerEmailMissing: boolean
   attachments: EmailAttachmentOption[]
+  /** File ids to tick straight away (files uploaded with a status change). */
+  selectedAttachmentIds: number[]
+  /** Template the preview was built from, when the API says. */
+  template: string | null
 }
 
 /** The API refuses emails whose attachments add up to more than this (config claims.email.max_attachment_bytes). */
@@ -596,6 +692,16 @@ export function humanizeStatus(status: string | null | undefined): string {
   return status
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
+
+/**
+ * The status after the current one in the API's dropdown order, for the "Next" hint.
+ * Open claims can move to any status (including their own), so the first allowed one is not the next step.
+ */
+export function nextStatusLabel(current: string, allowed: { value: string; label: string }[]): string | null {
+  const index = allowed.findIndex((option) => option.value === current)
+  if (index === -1) return allowed[0]?.label ?? null
+  return allowed[index + 1]?.label ?? null
 }
 
 export function isClosedStatus(status: string | null | undefined): boolean {
@@ -1068,6 +1174,63 @@ function readClaimDocuments(record: Record<string, unknown>): ClaimDocumentSlot[
   })
 }
 
+function readStatusDetailItem(item: Record<string, unknown>): StatusDetailItem | null {
+  const key = pickString(item, ['key']) ?? ''
+  const label = pickString(item, ['label']) ?? key
+  const type = pickString(item, ['type'])
+  const value = item.value
+  switch (type) {
+    case 'file': {
+      const file = isRecord(value) ? value : null
+      const fileId = pickNumber(file, ['claim_document_file_id', 'id'])
+      if (fileId === null) return null
+      return {
+        key,
+        label,
+        type,
+        value: {
+          fileId,
+          fileName: pickString(file, ['original_name', 'name']) ?? `File ${fileId}`,
+          downloadUrl: pickString(file, ['download_url']),
+        },
+      }
+    }
+    case 'automated_list':
+      return {
+        key,
+        label,
+        type,
+        value: (Array.isArray(value) ? value.filter(isRecord) : []).map((entry) => ({
+          expectedDocumentId: pickNumber(entry, ['expected_document_id', 'id']) ?? 0,
+          label: pickString(entry, ['label']) ?? '',
+        })),
+      }
+    case 'number': {
+      const amount = typeof value === 'number' ? value : Number(value)
+      return Number.isFinite(amount) ? { key, label, type, value: amount } : null
+    }
+    case 'date':
+    case 'text':
+      return typeof value === 'string' || typeof value === 'number'
+        ? { key, label, type, value: String(value) }
+        : null
+    default:
+      return null
+  }
+}
+
+/** Detail sections saved with a status change (`details.sections` on the API). */
+export function readStatusDetails(value: unknown): StatusDetailSection[] {
+  const sections = isRecord(value) && Array.isArray(value.sections) ? value.sections.filter(isRecord) : []
+  return sections.map((section) => ({
+    key: pickString(section, ['key']) ?? '',
+    label: pickString(section, ['label']) ?? '',
+    items: (Array.isArray(section.items) ? section.items.filter(isRecord) : [])
+      .map(readStatusDetailItem)
+      .filter((item): item is StatusDetailItem => item !== null),
+  })).filter((section) => section.items.length > 0)
+}
+
 function readHistory(record: Record<string, unknown>): ClaimHistoryItem[] {
   const raw = record.status_history ?? record.histories ?? record.status_histories
   if (!Array.isArray(raw)) return []
@@ -1078,10 +1241,71 @@ function readHistory(record: Record<string, unknown>): ClaimHistoryItem[] {
       fromStatus: pickString(item, ['from_status', 'from']),
       toStatus: pickString(item, ['to_status', 'to', 'status']) ?? '—',
       reason: pickString(item, ['reason']),
+      reasonCode: pickString(item, ['reason_code']),
+      description: pickString(item, ['description']),
+      details: readStatusDetails(item.details),
       at: pickString(item, ['created_at', 'at']),
       userName: user ? pickString(user, ['name', 'full_name']) : pickString(item, ['user_name']),
     }
   })
+}
+
+function readMissingDocuments(value: unknown): MissingDocument[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(isRecord).map((item, index) => ({
+    id: pickString(item, ['id']) ?? String(index),
+    label: pickString(item, ['label', 'name']) ?? 'Document',
+    mandatory: pickBool(item, ['is_mandatory', 'mandatory']),
+  }))
+}
+
+const STATUS_FIELD_TYPES: StatusFieldType[] = ['text', 'date', 'file', 'number', 'automated_list']
+
+/** GET claims/status-catalog → reasons per status and the description settings. */
+export function normalizeStatusCatalog(body: JsonBody | null | undefined): StatusCatalog {
+  const record = readRecord(body, ['catalog'])
+  const statuses = Array.isArray(record?.statuses) ? record.statuses.filter(isRecord) : []
+  const description = isRecord(record?.description) ? record.description : null
+  const reasons: Record<string, StatusReason[]> = {}
+
+  for (const status of statuses) {
+    const value = pickString(status, ['value'])
+    if (!value) continue
+    reasons[value] = (Array.isArray(status.reasons) ? status.reasons.filter(isRecord) : []).map((reason) => ({
+      code: pickString(reason, ['code']) ?? '',
+      label: pickString(reason, ['label']) ?? '',
+      sections: (Array.isArray(reason.sections) ? reason.sections.filter(isRecord) : []).map((section) => ({
+        key: pickString(section, ['key']) ?? '',
+        label: pickString(section, ['label']) ?? '',
+        fields: (Array.isArray(section.fields) ? section.fields.filter(isRecord) : [])
+          .map((field): StatusField | null => {
+            const type = pickString(field, ['type']) as StatusFieldType | null
+            const key = pickString(field, ['key'])
+            if (!type || !key || !STATUS_FIELD_TYPES.includes(type)) return null
+            return {
+              type,
+              key,
+              label: pickString(field, ['label']) ?? key,
+              required: pickBool(field, ['required']),
+              placeholder: pickString(field, ['placeholder']),
+              currency: pickString(field, ['currency']),
+            }
+          })
+          .filter((field): field is StatusField => field !== null),
+      })),
+    })).filter((reason) => reason.code)
+  }
+
+  return {
+    reasons,
+    description: {
+      label: pickString(description, ['label']) ?? 'Description',
+      required: description ? pickBool(description, ['required'], true) : true,
+      maxLength: pickNumber(description, ['max_length']) ?? 5000,
+      placeholder: pickString(description, ['placeholder']) ?? 'Provide a detailed description of this status update...',
+      helpText: pickString(description, ['help_text']) ?? '',
+    },
+  }
 }
 
 function stringList(value: unknown): string[] {
@@ -1182,6 +1406,7 @@ export function normalizeClaimDetail(body: JsonBody | null | undefined): ClaimDe
     registeredAt: pickString(record, ['created_at']),
     allowedNextStatuses: readStatusOptions(record.allowed_next_statuses ?? record.next_statuses),
     documents: readClaimDocuments(record),
+    missingDocuments: readMissingDocuments(record.missing_documents),
     history: readHistory(record),
     emails: readEmailsFromRecord(record),
     banners: readGateBanners(record.gate ?? record.gate_result),
@@ -1427,12 +1652,13 @@ export function normalizeTemplates(body: JsonBody | null | undefined): ClaimEmai
       placeholders: Array.isArray(row.placeholders)
         ? row.placeholders.filter((item): item is string => typeof item === 'string')
         : [],
+      isOverride: pickBool(row, ['is_override']),
     }
   }).filter((row) => row.type)
 }
 
 export function readEmailPreview(body: JsonBody | null | undefined): EmailPreview | null {
-  const record = readRecord(body, ['preview', 'email'])
+  const record = readRecord(body, ['email_preview', 'preview', 'email'])
   if (!record) return null
   const subject = pickString(record, ['subject'])
   const message = pickString(record, ['body', 'html', 'message'])
@@ -1446,6 +1672,10 @@ export function readEmailPreview(body: JsonBody | null | undefined): EmailPrevie
     warnings,
     insurerEmailMissing: pickBool(record, ['insurer_email_missing']),
     attachments: readEmailAttachmentOptions(record.attachments),
+    selectedAttachmentIds: Array.isArray(record.selected_attachment_ids)
+      ? record.selected_attachment_ids.map(Number).filter((id) => Number.isFinite(id))
+      : [],
+    template: pickString(record, ['template']),
   }
 }
 
@@ -1499,6 +1729,81 @@ export function normalizeSettingsInsurer(body: JsonBody | null | undefined): Ins
   }
 }
 
+/** Read a list of email strings from a claims_cc field (array or comma-separated string). */
+function claimsCcList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .filter((entry): entry is string => typeof entry === 'string')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    return value
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+  }
+  return []
+}
+
+export function normalizeSettingsInsurers(body: JsonBody | null | undefined): ClaimSettingsInsurers {
+  const { rows } = readPaginated<unknown>(body, ['insurers'])
+  const insurers = rows.filter(isRecord).map((row) => ({
+    id: pickString(row, ['id', 'organization_location_id']) ?? '',
+    name: pickString(row, ['name', 'organization_name']) ?? 'Insurer',
+    country: pickString(row, ['country']),
+    claimsEmail: pickString(row, ['claims_email']) ?? '',
+    claimsCc: claimsCcList(row.claims_cc),
+    requirementsCount: pickNumber(row, ['requirements_count']) ?? 0,
+    openClaimsCount: pickNumber(row, ['open_claims_count']) ?? 0,
+  })).filter((row) => row.id)
+  const totals = isRecord(body?.data) && isRecord(body.data.totals) ? body.data.totals : {}
+  return {
+    insurers,
+    totals: {
+      insurers: pickNumber(totals, ['insurers']) ?? insurers.length,
+      emailsSet: pickNumber(totals, ['emails_set']) ?? insurers.filter((row) => row.claimsEmail).length,
+    },
+  }
+}
+
+/** Up to three letters for an insurer avatar: "CIC General" -> "CIC", "Jubilee Allianz" -> "JA". */
+export function insurerInitials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return '?'
+  const first = words[0]
+  if (words.length === 1 || (first.length <= 4 && first === first.toUpperCase())) {
+    return first.slice(0, 3).toUpperCase()
+  }
+  return words.slice(0, 2).map((word) => word[0]).join('').toUpperCase()
+}
+
+/** When each email template goes out and who receives it. Mirrors ClaimNotifier on the API. */
+export const CLAIM_TEMPLATE_META: Record<string, { trigger: string; recipient: string }> = {
+  acknowledgement: { trigger: 'Claim logged', recipient: 'Claimant' },
+  status_update: { trigger: 'Status change', recipient: 'Claimant' },
+  document_request: { trigger: 'Documents requested', recipient: 'Claimant' },
+  settlement_offer: { trigger: 'Offer recorded', recipient: 'Claimant' },
+  custom: { trigger: 'Manual send', recipient: 'Claimant' },
+  insurer_notification: { trigger: 'Manual send', recipient: 'Insurer' },
+}
+
+/** Merge fields the API fills in (ClaimEmailComposer::placeholders), grouped for the settings sidebar. */
+export const CLAIM_MERGE_FIELD_GROUPS: { label: string; fields: string[] }[] = [
+  {
+    label: 'Claim',
+    fields: ['claim_number', 'insurer_claim_number', 'claim_type', 'date_of_loss', 'tat_due_date', 'status', 'status_reason', 'status_description', 'status_details', 'claimed_amount', 'offer_amount'],
+  },
+  {
+    label: 'Customer & vehicle',
+    fields: ['claimant_name', 'insured_name', 'vehicle_registration', 'policy_number', 'insurer_name'],
+  },
+  {
+    label: 'Documents & team',
+    fields: ['requested_documents', 'handler_name', 'handler_email', 'handler_phone', 'organization_name'],
+  },
+]
+
 export function normalizeInsurers(body: JsonBody | null | undefined): InsurerClaimsContact[] {
   const { rows } = readPaginated<unknown>(body, ['insurers', 'organizations'])
   return rows.filter(isRecord).map((row) => ({
@@ -1520,8 +1825,8 @@ export type ClaimProgressStep = {
 /** Which statuses count as reaching each of the four steps. */
 const PROGRESS_STATUSES: string[][] = [
   ['registration_hold', 'claim_notified', 'document_pending'],
-  ['submitted_to_insurer'],
-  ['approved', 'declined'],
+  ['submitted_to_insurer', 'assessment_scheduled', 'assessment_report_received', 'under_investigation'],
+  ['approved', 'declined', 'vehicle_write_off', 'repair_in_progress', 'repair_completed'],
   ['settled'],
 ]
 
@@ -1537,7 +1842,13 @@ export function claimProgress(status: string, history: ClaimHistoryItem[]): Clai
     document_pending: { doneThrough: 0, current: 1 },
     reopened: { doneThrough: 0, current: 1 },
     submitted_to_insurer: { doneThrough: 1, current: 2 },
+    assessment_scheduled: { doneThrough: 1, current: 2 },
+    assessment_report_received: { doneThrough: 1, current: 2 },
+    under_investigation: { doneThrough: 1, current: 2 },
     approved: { doneThrough: 2, current: 3 },
+    repair_in_progress: { doneThrough: 2, current: 3 },
+    repair_completed: { doneThrough: 2, current: 3 },
+    vehicle_write_off: { doneThrough: 2, current: 3 },
     declined: { doneThrough: 2, current: null },
     settled: { doneThrough: 3, current: null },
   }
@@ -1554,8 +1865,12 @@ export function claimProgress(status: string, history: ClaimHistoryItem[]): Clai
   const titles = [
     'Notified & logged',
     'Submitted to insurer',
-    status === 'declined' ? 'Declined' : status === 'approved' ? 'Approved' : 'Decision',
-    'Settled',
+    status === 'declined'
+      ? 'Declined'
+      : status === 'vehicle_write_off'
+        ? 'Written off'
+        : ['approved', 'repair_in_progress', 'repair_completed'].includes(status) ? 'Approved' : 'Decision',
+    'Closed',
   ]
   const hints = ['Registered & checked', 'Sent for review', 'Insurer outcome', 'Payment done']
 
@@ -1620,7 +1935,13 @@ export type DashboardStageKey =
   | 'claim_notified'
   | 'document_pending'
   | 'submitted_to_insurer'
+  | 'assessment_scheduled'
+  | 'assessment_report_received'
+  | 'under_investigation'
   | 'approved'
+  | 'repair_in_progress'
+  | 'repair_completed'
+  | 'vehicle_write_off'
 
 export type DashboardStage = {
   key: DashboardStageKey

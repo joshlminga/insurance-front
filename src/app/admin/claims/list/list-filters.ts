@@ -84,7 +84,13 @@ export const STATUS_PILL: Record<string, string> = {
   claim_notified: 'border-border bg-muted/50 text-muted-foreground',
   document_pending: 'border-red-200 bg-red-50 text-[#C20C0C]',
   submitted_to_insurer: 'border-transparent bg-[#0d1220] text-white',
+  assessment_scheduled: 'border-indigo-200 bg-indigo-50 text-indigo-800',
+  assessment_report_received: 'border-indigo-200 bg-indigo-50 text-indigo-800',
+  under_investigation: 'border-amber-200 bg-amber-50 text-amber-800',
   approved: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+  repair_in_progress: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+  repair_completed: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+  vehicle_write_off: 'border-red-200 bg-red-50 text-[#C20C0C]',
   reopened: 'border-blue-200 bg-blue-50 text-blue-800',
 }
 
@@ -93,7 +99,13 @@ const STAGE_KEYS: DashboardStageKey[] = [
   'claim_notified',
   'document_pending',
   'submitted_to_insurer',
+  'assessment_scheduled',
+  'assessment_report_received',
+  'under_investigation',
   'approved',
+  'repair_in_progress',
+  'repair_completed',
+  'vehicle_write_off',
 ]
 
 /** Returns `value` when it is one of the allowed strings, otherwise the fallback. */

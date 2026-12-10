@@ -11,6 +11,7 @@ import {
   readEmailPreview,
   type ClaimDetail,
   type EmailAttachmentOption,
+  type EmailPreview,
 } from '@/utils/claims'
 import { EMETHODS } from '@/utils/constatnts'
 import { extractErrorMessage } from '@/utils/helpers'
@@ -123,11 +124,14 @@ function RecipientChip({
 export function ClaimEmail({
   claim,
   preferredTemplate,
+  statusEmail = null,
   orgContextHeaders,
   onSent,
 }: {
   claim: ClaimDetail
   preferredTemplate: string | null
+  /** Status update email built by the API after a status change: fills the composer and ticks its files. */
+  statusEmail?: { key: number; preview: EmailPreview } | null
   orgContextHeaders?: Record<string, string>
   onSent: () => void
 }) {
@@ -157,6 +161,8 @@ export function ClaimEmail({
   const subject = useWatch({ control: form.control, name: 'subject' })
   const selected = templates.find((template) => template.type === selectedType)
   const appliedHint = useRef<string | null>(null)
+  const appliedStatusEmail = useRef<number | null>(null)
+  const surfaceRef = useRef<HTMLDivElement>(null)
   /** Set from the latest preview. Until then the claim detail decides whether the insurer has an email. */
   const [insurerEmailMissing, setInsurerEmailMissing] = useState(!claim.insurerClaimsEmail)
   const [attachmentOptions, setAttachmentOptions] = useState<EmailAttachmentOption[]>([])
@@ -217,6 +223,21 @@ export function ClaimEmail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preferredTemplate, templates, form])
 
+  // After a status change, load its email (with the uploaded files ticked) and bring the composer into view.
+  useEffect(() => {
+    if (!statusEmail || appliedStatusEmail.current === statusEmail.key) return
+    appliedStatusEmail.current = statusEmail.key
+    const { preview: next } = statusEmail
+    form.setValue('template', next.template ?? 'status_update', { shouldValidate: true })
+    form.setValue('subject', next.subject)
+    form.setValue('body', next.body)
+    setInsurerEmailMissing(next.insurerEmailMissing)
+    if (next.insurerEmailMissing) form.setValue('notify_insurer', false)
+    setAttachmentOptions(next.attachments)
+    setAttachmentIds(next.selectedAttachmentIds.filter((id) => next.attachments.some((option) => option.fileId === id)))
+    surfaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [statusEmail, form])
+
   const send = UseApiMutation<SubmitResponse, EmailSendPayload>({
     url: CLAIMS_API.emails(claim.uuid),
     method: EMETHODS.POST,
@@ -248,6 +269,8 @@ export function ClaimEmail({
 
   return (
     <ClaimSurface rounded="3xl" padding="md">
+      {/* Scroll target used when a status change hands over its email. */}
+      <div ref={surfaceRef} className="scroll-mt-6" aria-hidden />
       <form className="grid content-start gap-4" onSubmit={(event) => event.preventDefault()}>
         <div className="flex items-start justify-between gap-4">
           <div>

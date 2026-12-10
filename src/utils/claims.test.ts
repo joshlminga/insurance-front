@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  insurerInitials,
+  normalizeSettingsInsurers,
+  normalizeTemplates,
+  nextStatusLabel,
+  normalizeStatusCatalog,
+  readStatusDetails,
   buildCoverTimeline,
   coverProgress,
   coverStateNote,
@@ -441,6 +447,86 @@ describe('normalizePolicy', () => {
   })
 })
 
+describe('normalizeSettingsInsurers', () => {
+  it('reads insurer rows and totals', () => {
+    const result = normalizeSettingsInsurers({
+      data: {
+        insurers: [
+          { id: 3, name: 'CIC General', country: 'Kenya', claims_email: null, claims_cc: [], requirements_count: 5, open_claims_count: 3 },
+          {
+            id: 4,
+            name: 'APA Insurance',
+            claims_email: 'claims@apa.test',
+            claims_cc: ['underwriting@apa.test', 'claims.cc@apa.test'],
+            requirements_count: 7,
+            open_claims_count: 0,
+          },
+        ],
+        totals: { insurers: 2, emails_set: 1 },
+      },
+    })
+
+    expect(result.totals).toEqual({ insurers: 2, emailsSet: 1 })
+    expect(result.insurers[0]).toEqual({
+      id: '3',
+      name: 'CIC General',
+      country: 'Kenya',
+      claimsEmail: '',
+      claimsCc: [],
+      requirementsCount: 5,
+      openClaimsCount: 3,
+    })
+    expect(result.insurers[1].claimsEmail).toBe('claims@apa.test')
+    expect(result.insurers[1].claimsCc).toEqual(['underwriting@apa.test', 'claims.cc@apa.test'])
+  })
+
+  it('reads comma-separated claims_cc strings', () => {
+    const result = normalizeSettingsInsurers({
+      data: {
+        insurers: [{ id: 1, name: 'GA', claims_email: 'a@b.test', claims_cc: ' one@b.test , two@b.test ' }],
+      },
+    })
+
+    expect(result.insurers[0].claimsCc).toEqual(['one@b.test', 'two@b.test'])
+  })
+
+  it('falls back to counting rows when totals are missing', () => {
+    const result = normalizeSettingsInsurers({ data: { insurers: [{ id: 1, name: 'GA', claims_email: 'a@b.test' }] } })
+
+    expect(result.totals).toEqual({ insurers: 1, emailsSet: 1 })
+  })
+
+  it('returns an empty list for an empty body', () => {
+    expect(normalizeSettingsInsurers(null)).toEqual({ insurers: [], totals: { insurers: 0, emailsSet: 0 } })
+  })
+})
+
+describe('insurerInitials', () => {
+  it.each([
+    ['CIC General', 'CIC'],
+    ['APA Insurance', 'APA'],
+    ['Jubilee Allianz', 'JA'],
+    ['Madison General', 'MG'],
+    ['Britam', 'BRI'],
+    ['', '?'],
+  ])('%s -> %s', (name, expected) => {
+    expect(insurerInitials(name)).toBe(expected)
+  })
+})
+
+describe('normalizeTemplates', () => {
+  it('reads the override flag', () => {
+    const rows = normalizeTemplates({
+      data: [
+        { type: 'acknowledgement', subject: 'S', body: 'B', is_override: true },
+        { type: 'status_update', subject: 'S', body: 'B', is_override: false },
+      ],
+    })
+
+    expect(rows.map((row) => row.isOverride)).toEqual([true, false])
+  })
+})
+
 describe('normalizeRequirements', () => {
   it('keeps insurer id and template/sample URLs', () => {
     const rows = normalizeRequirements({
@@ -728,6 +814,9 @@ describe('claimProgress', () => {
     fromStatus: null,
     toStatus,
     reason: null,
+    reasonCode: null,
+    description: null,
+    details: [],
     at,
     userName: null,
   }))
@@ -751,6 +840,17 @@ describe('claimProgress', () => {
   it('stops at Declined and names the step', () => {
     expect(states('declined')).toEqual(['done', 'done', 'done', 'upcoming'])
     expect(claimProgress('declined', [])[2].title).toBe('Declined')
+  })
+
+  it('places assessment and investigation with the insurer, and repairs and write-off after the decision', () => {
+    for (const status of ['assessment_scheduled', 'assessment_report_received', 'under_investigation']) {
+      expect(states(status)).toEqual(['done', 'done', 'current', 'upcoming'])
+    }
+    for (const status of ['repair_in_progress', 'repair_completed', 'vehicle_write_off']) {
+      expect(states(status)).toEqual(['done', 'done', 'done', 'current'])
+    }
+    expect(claimProgress('vehicle_write_off', [])[2].title).toBe('Written off')
+    expect(claimProgress('repair_completed', [])[2].title).toBe('Approved')
   })
 
   it('sends a reopened claim back to step 2', () => {
@@ -1061,5 +1161,163 @@ describe('readEmailPreview', () => {
   it('defaults to no attachments and a known insurer email when the keys are absent', () => {
     const preview = readEmailPreview({ data: { subject: 'S', body: 'B' } })
     expect(preview).toMatchObject({ insurerEmailMissing: false, attachments: [], warnings: [] })
+  })
+})
+
+describe('normalizeStatusCatalog', () => {
+  it('groups reasons by status and keeps field settings', () => {
+    const catalog = normalizeStatusCatalog({
+      data: {
+        statuses: [
+          { value: 'registration_hold', label: 'Registration Hold', reasons: [] },
+          {
+            value: 'assessment_scheduled',
+            label: 'Assessment / Inspection Scheduled',
+            reasons: [{
+              code: 'loss_assessor_appointed',
+              label: 'Loss assessor appointed',
+              sections: [
+                {
+                  key: 'assessor_details',
+                  label: 'ASSESSOR DETAILS',
+                  fields: [
+                    { type: 'text', key: 'firm_name', label: 'Firm Name', required: true, placeholder: 'Enter firm name' },
+                    { type: 'text', key: 'position', label: 'Position', required: false },
+                    { type: 'unknown', key: 'skip_me', label: 'Skip' },
+                  ],
+                },
+                { key: 'details', label: 'DETAILS', fields: [{ type: 'number', key: 'amount', label: 'Amount', currency: 'KES' }] },
+              ],
+            }],
+          },
+        ],
+        description: { label: 'Description', required: true, max_length: 5000, help_text: 'Goes in the email' },
+      },
+    })
+
+    expect(catalog.reasons.registration_hold).toEqual([])
+    const reason = catalog.reasons.assessment_scheduled[0]
+    expect(reason.code).toBe('loss_assessor_appointed')
+    expect(reason.sections[0].fields.map((field) => field.key)).toEqual(['firm_name', 'position'])
+    expect(reason.sections[0].fields[0]).toMatchObject({ required: true, placeholder: 'Enter firm name' })
+    expect(reason.sections[0].fields[1].required).toBe(false)
+    expect(reason.sections[1].fields[0]).toMatchObject({ type: 'number', currency: 'KES', required: false })
+    expect(catalog.description).toMatchObject({ required: true, maxLength: 5000, helpText: 'Goes in the email' })
+  })
+
+  it('falls back to sensible description settings when the catalog is missing', () => {
+    const catalog = normalizeStatusCatalog(undefined)
+    expect(catalog.reasons).toEqual({})
+    expect(catalog.description.required).toBe(true)
+  })
+})
+
+describe('readStatusDetails', () => {
+  it('reads text, file, number and missing-document items and drops empty sections', () => {
+    const sections = readStatusDetails({
+      sections: [
+        {
+          key: 'details',
+          label: 'DETAILS',
+          items: [
+            { key: 'remittance', label: 'Remittance', type: 'file', value: { claim_document_file_id: 9, original_name: 'r.pdf', download_url: 'https://x/r.pdf' } },
+            { key: 'date_paid', label: 'Date Paid', type: 'date', value: '2026-11-01' },
+            { key: 'amount_settled', label: 'Amount Settled (KES)', type: 'number', value: 150000 },
+            { key: 'missing_documents', label: 'Missing Document(s)', type: 'automated_list', value: [{ expected_document_id: 3, label: 'Logbook' }] },
+            { key: 'broken', label: 'Broken', type: 'file', value: {} },
+          ],
+        },
+        { key: 'empty', label: 'EMPTY', items: [] },
+      ],
+    })
+
+    expect(sections).toHaveLength(1)
+    expect(sections[0].items).toEqual([
+      { key: 'remittance', label: 'Remittance', type: 'file', value: { fileId: 9, fileName: 'r.pdf', downloadUrl: 'https://x/r.pdf' } },
+      { key: 'date_paid', label: 'Date Paid', type: 'date', value: '2026-11-01' },
+      { key: 'amount_settled', label: 'Amount Settled (KES)', type: 'number', value: 150000 },
+      { key: 'missing_documents', label: 'Missing Document(s)', type: 'automated_list', value: [{ expectedDocumentId: 3, label: 'Logbook' }] },
+    ])
+  })
+
+  it('returns nothing for free-text reasons', () => {
+    expect(readStatusDetails(null)).toEqual([])
+  })
+})
+
+describe('status change response', () => {
+  it('reads the email preview and the files to tick from the status response', () => {
+    const preview = readEmailPreview({
+      data: {
+        uuid: 'abc',
+        status: 'assessment_report_received',
+        email_preview: {
+          template: 'status_update',
+          subject: 'Claim CL-1 is now Assessment Report Received',
+          body: '<p>Report attached</p>',
+          insurer_email_missing: false,
+          attachments: [{ label: 'Assessment Report', files: [{ id: 12, original_name: 'report.pdf', size: 100, is_current: true }] }],
+          selected_attachment_ids: [12],
+        },
+      },
+    })
+
+    expect(preview).toMatchObject({
+      template: 'status_update',
+      subject: 'Claim CL-1 is now Assessment Report Received',
+      selectedAttachmentIds: [12],
+    })
+    expect(preview?.attachments[0].fileId).toBe(12)
+  })
+
+  it('reads missing documents and history details from the claim detail', () => {
+    const claim = normalizeClaimDetail({
+      data: {
+        uuid: 'abc',
+        claim_number: 'CL-1',
+        status: 'document_pending',
+        missing_documents: [{ id: 4, label: 'Police Abstract', is_mandatory: true }],
+        status_history: [{
+          id: 1,
+          from_status: 'claim_notified',
+          to_status: 'document_pending',
+          reason: 'Missing document(s) flagged',
+          reason_code: 'missing_documents_flagged',
+          description: 'Please share them',
+          details: { sections: [{ key: 'details', label: 'DETAILS', items: [{ key: 'missing_documents', label: 'Missing Document(s)', type: 'automated_list', value: [{ expected_document_id: 4, label: 'Police Abstract' }] }] }] },
+          created_at: '2026-10-03T10:00:00+03:00',
+        }],
+      },
+    })
+
+    expect(claim?.missingDocuments).toEqual([{ id: '4', label: 'Police Abstract', mandatory: true }])
+    expect(claim?.history[0]).toMatchObject({ reasonCode: 'missing_documents_flagged', description: 'Please share them' })
+    expect(claim?.history[0].details[0].items[0].type).toBe('automated_list')
+  })
+})
+
+describe('nextStatusLabel', () => {
+  const allowed = [
+    { value: 'claim_notified', label: 'Claim Notified / Logged' },
+    { value: 'document_pending', label: 'Documents Incomplete – Awaiting' },
+    { value: 'assessment_scheduled', label: 'Assessment / Inspection Scheduled' },
+    { value: 'declined', label: 'Declined' },
+  ]
+
+  it('names the status after the current one', () => {
+    expect(nextStatusLabel('document_pending', allowed)).toBe('Assessment / Inspection Scheduled')
+  })
+
+  it('uses the first option when the current status is not in the list (closed claim → reopen)', () => {
+    expect(nextStatusLabel('settled', [{ value: 'reopened', label: 'Claim Reopened' }])).toBe('Claim Reopened')
+  })
+
+  it('has nothing next for a declined claim', () => {
+    expect(nextStatusLabel('declined', [])).toBeNull()
+  })
+
+  it('returns null at the end of the list or when nothing is allowed', () => {
+    expect(nextStatusLabel('declined', allowed)).toBeNull()
+    expect(nextStatusLabel('settled', [])).toBeNull()
   })
 })
