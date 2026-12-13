@@ -86,34 +86,6 @@ export function BrokerSuite360RegisterFlow({
     detail: 'Searching BrokerSuite360.',
   })
 
-  const vehicleCount = vehicles.length
-  const canRegisterCount = vehicles.filter((row) => row.canRegister).length
-
-  useEffect(() => {
-    if (!searchBs.isFetched || searchBs.isFetching || !submittedPolicy) {
-      return
-    }
-    // #region agent log
-    fetch('http://127.0.0.1:7410/ingest/d44f0587-d252-4b9d-983a-196162e430ad', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '50a950' },
-      body: JSON.stringify({
-        sessionId: '50a950',
-        runId: 'post-fix',
-        hypothesisId: 'F',
-        location: 'register-flow.tsx:bs360-only',
-        message: 'step1 BS360 search settled',
-        data: {
-          isError: searchBs.isError,
-          vehicleCount,
-          canRegister: canRegisterCount,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {})
-    // #endregion
-  }, [searchBs.isFetched, searchBs.isFetching, searchBs.isError, submittedPolicy, vehicleCount, canRegisterCount])
-
   useEffect(() => {
     if (autoSearchRan.current) {
       return
