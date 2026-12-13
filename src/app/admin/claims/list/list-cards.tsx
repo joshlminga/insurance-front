@@ -31,7 +31,10 @@ function ClaimCard({ claim }: { claim: DashboardClaimRow }) {
       )}
     >
       <div className="flex items-start justify-between gap-2">
-        <p className="min-w-0 truncate text-[11px] font-medium text-muted-foreground">{claim.claim_number}</p>
+        <p className="min-w-0 truncate text-[11px] font-medium text-muted-foreground">
+          {claim.claim_number}
+          {claim.external_claim_number ? ` · ${claim.external_claim_number}` : ''}
+        </p>
         {badge && (
           <span
             className={cn(

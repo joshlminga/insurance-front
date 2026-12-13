@@ -1,8 +1,8 @@
 import { cn } from '@/lib/utils'
-import { FileText, Mail, Send, type LucideIcon } from 'lucide-react'
+import { FileText, Mail, Send, Shield, type LucideIcon } from 'lucide-react'
 import { ClaimHeroShell } from '../claim-ui'
 
-export type SettingsTab = 'insurers' | 'documents' | 'templates'
+export type SettingsTab = 'insurers' | 'documents' | 'templates' | 'handler'
 
 /** One number in the top-right of the banner. */
 function HeroStat({ label, value, suffix }: { label: string; value: string | number; suffix?: string }) {
@@ -94,7 +94,7 @@ export function SettingsHero({
             Claims <span className="text-red-400">settings</span>
           </h2>
           <p className="mt-1 text-sm text-white/60">
-            Insurer email routing, document requirements and email templates for motor claims.
+            Insurer email routing, document requirements, email templates and claim handler for motor claims.
           </p>
         </div>
 
@@ -132,6 +132,14 @@ export function SettingsHero({
           hint="Customer & insurer messages"
           count={templatesCount}
           onClick={() => onTabChange('templates')}
+        />
+        <HeroTab
+          active={tab === 'handler'}
+          icon={Shield}
+          title="Claim Handled By"
+          hint="Acensure360 or BrokerSuite360"
+          count={null}
+          onClick={() => onTabChange('handler')}
         />
       </div>
     </ClaimHeroShell>

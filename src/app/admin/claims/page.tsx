@@ -7,6 +7,7 @@ import { UseApiQuery } from '@/hooks/hooks'
 import type { SubmitResponse } from '@/types/types'
 import {
   CLAIMS_API,
+  normalizeClaimHandlerSettings,
   normalizePolicy,
   normalizePolicyHit,
   readPaginated,
@@ -19,6 +20,7 @@ import { useMotorDocumentDownload } from '@/utils/motor-document-download'
 import { Building2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { BrokerSuite360RegisterFlow } from './brokersuite360/register-flow'
 import { ClaimSurface, claimsPageClass } from './claim-ui'
 import { CLAIMS_ORG_STORAGE_KEY } from './claims-org'
 import { rememberSearch } from './dashboard/recent-searches'
@@ -59,6 +61,17 @@ export function ClaimsMotorPage() {
   // (the dashboard search box sends the clerk here the same way).
   const [searchParams, setSearchParams] = useSearchParams()
   const query = searchParams.get('term')?.trim() || null
+  const bs360Policy = searchParams.get('policy')?.trim() || null
+  const bs360Plate = searchParams.get('plate')?.trim() || null
+
+  const handlerQuery = UseApiQuery<SubmitResponse>({
+    url: CLAIMS_API.claimHandler,
+    queryKey: [CLAIMS_API.claimHandler, selectedLocationId || null],
+    config: orgContextHeaders ? { headers: orgContextHeaders } : undefined,
+    queryOptions: { enabled: canFetch },
+  })
+  const handler = normalizeClaimHandlerSettings(handlerQuery.data)
+  const isBrokerSuite = handler.handledBy === 'brokersuite360'
 
   const search = UseApiQuery<SubmitResponse>({
     url: CLAIMS_API.policies,
@@ -68,7 +81,7 @@ export function ClaimsMotorPage() {
       term: query ?? undefined,
     },
     config: orgContextHeaders ? { headers: orgContextHeaders } : undefined,
-    queryOptions: { enabled: canFetch && Boolean(query) },
+    queryOptions: { enabled: canFetch && !isBrokerSuite && Boolean(query) },
   })
 
   const policyQuery = UseApiQuery<SubmitResponse>({
@@ -136,6 +149,13 @@ export function ClaimsMotorPage() {
           icon={Building2}
           title="Select an organization location"
           description="Choose an organization above before searching for a cover."
+        />
+      ) : isBrokerSuite ? (
+        <BrokerSuite360RegisterFlow
+          orgContextHeaders={orgContextHeaders}
+          selectedLocationId={selectedLocationId}
+          initialPolicy={bs360Policy}
+          initialPlate={bs360Plate}
         />
       ) : (
         <>

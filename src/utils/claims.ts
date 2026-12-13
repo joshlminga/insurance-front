@@ -11,6 +11,7 @@ export const TAT_WARNING_DAYS = 2
 /** Paths under the existing axios client (auth + org header are already sent). */
 export const CLAIMS_API = {
   policies: 'claims/policies',
+  policiesByIdNumber: 'claims/policies/by-id-number',
   policy: (certificateId: number | string) => `claims/policies/${certificateId}`,
   types: 'claims/types',
   handlers: 'claims/handlers',
@@ -27,6 +28,8 @@ export const CLAIMS_API = {
     `claims/${uuid}/documents/${documentId}/review`,
   settings: 'claims/settings',
   settingsInsurers: 'claims/settings/insurers',
+  claimHandler: 'claims/settings/claim-handler',
+  claimHandlerTest: 'claims/settings/claim-handler/test',
   requirements: 'claims/document-requirements',
   requirement: (id: number | string) => `claims/document-requirements/${id}`,
   templates: 'claims/email-templates',
@@ -34,6 +37,13 @@ export const CLAIMS_API = {
   templateTest: (type: string) => `claims/email-templates/${encodeURIComponent(type)}/test`,
   emails: (uuid: string) => `claims/${uuid}/emails`,
   emailPreview: (uuid: string) => `claims/${uuid}/emails/preview`,
+  /** BrokerSuite360 proxy (server-to-server). Token never leaves Acensure. */
+  bs360Search: 'claims/external/brokersuite360/search',
+  bs360Claims: 'claims/external/brokersuite360/claims',
+  bs360Claim: (claimNo: string) =>
+    `claims/external/brokersuite360/claims/${claimNo.split('/').map(encodeURIComponent).join('/')}`,
+  bs360Retry: (ref: string) =>
+    `claims/external/brokersuite360/claims/${encodeURIComponent(ref)}/retry`,
 } as const
 
 /**
@@ -110,6 +120,9 @@ export type ClaimsPagination = {
 export type ClaimListRow = {
   uuid: string
   claim_number: string
+  handled_by: 'acensure360' | 'brokersuite360'
+  external_claim_number: string | null
+  external_status_label: string | null
   insurer_claim_number: string | null
   registration_number: string | null
   policy_number: string | null
@@ -120,6 +133,16 @@ export type ClaimListRow = {
   claimant_name: string | null
   handler_name: string | null
   loss_date: string | null
+}
+
+/** Org setting: who owns claim handling for this location. */
+export type ClaimHandlerSettings = {
+  handledBy: 'acensure360' | 'brokersuite360'
+  baseUrl: string
+  tokenConfigured: boolean
+  tokenPreview: string | null
+  mode: 'live' | 'mock' | 'unconfigured'
+  documentsEnabled: boolean
 }
 
 export type PolicyVehicle = {
@@ -576,6 +599,11 @@ function dateOnly(value: string | null): string | null {
 /** Uppercase and drop spaces/dashes so "kdd 123a" matches "KDD123A". */
 export function normalizeRegistration(value: string): string {
   return value.toUpperCase().replace(/[\s-]+/g, '')
+}
+
+/** Same normalization as the API uses for loose policy number matching. */
+export function compactPolicyNumber(value: string): string {
+  return normalizeRegistration(value)
 }
 
 /** Words are split on whitespace. Empty text is 0. The claim note allows 300. */
@@ -1121,14 +1149,21 @@ export function normalizeClaimRow(raw: unknown): ClaimListRow | null {
   const claimant = isRecord(raw.claimant) ? raw.claimant : null
   const status = pickString(raw, ['status']) ?? ''
   const tat = tatFrom(raw, status)
+  const handledBy = pickString(raw, ['handled_by']) === 'brokersuite360' ? 'brokersuite360' : 'acensure360'
+  const externalStatus = pickString(raw, ['external_status_label'])
   return {
     uuid,
     claim_number: pickString(raw, ['claim_number']) ?? '—',
+    handled_by: handledBy,
+    external_claim_number: pickString(raw, ['external_claim_number']),
+    external_status_label: externalStatus,
     insurer_claim_number: pickString(raw, ['insurer_claim_number']),
     registration_number: pickString(raw, ['registration_number', 'registration']),
     policy_number: pickString(raw, ['policy_number']),
     status,
-    status_label: pickString(raw, ['status_label']) ?? humanizeStatus(status),
+    status_label: handledBy === 'brokersuite360' && externalStatus
+      ? externalStatus
+      : (pickString(raw, ['status_label']) ?? humanizeStatus(status)),
     tat_badge: tat.badge,
     tat_due_date: tat.due,
     claimant_name: claimant
@@ -1136,6 +1171,21 @@ export function normalizeClaimRow(raw: unknown): ClaimListRow | null {
       : personName(raw, ['claimant_name', 'claimant']),
     handler_name: handler ? pickString(handler, ['name', 'full_name']) : pickString(raw, ['handler_name']),
     loss_date: dateOnly(pickString(raw, ['loss_date', 'date_of_loss'])),
+  }
+}
+
+/** GET/PATCH claims/settings/claim-handler */
+export function normalizeClaimHandlerSettings(body: JsonBody | null | undefined): ClaimHandlerSettings {
+  const record = readRecord(body, [])
+  const bs = isRecord(record?.brokersuite360) ? record.brokersuite360 : null
+  const modeRaw = pickString(bs, ['mode'])
+  return {
+    handledBy: pickString(record, ['handled_by']) === 'brokersuite360' ? 'brokersuite360' : 'acensure360',
+    baseUrl: pickString(bs, ['base_url']) ?? '',
+    tokenConfigured: Boolean(bs && (bs.token_configured === true || bs.tokenConfigured === true)),
+    tokenPreview: pickString(bs, ['token_preview']),
+    mode: modeRaw === 'live' || modeRaw === 'mock' ? modeRaw : 'unconfigured',
+    documentsEnabled: Boolean(bs && (bs.documents_enabled === true || bs.documentsEnabled === true)),
   }
 }
 

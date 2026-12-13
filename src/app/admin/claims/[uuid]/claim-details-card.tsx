@@ -71,6 +71,15 @@ export function ClaimDetailsCard({ claim }: { claim: ClaimDetail }) {
           {claim.notifiedToInsurerDate ? formatDayMonthYear(claim.notifiedToInsurerDate) : none}
         </Row>
         {claim.insurer_claim_number && <Row label="Insurer claim no.">{claim.insurer_claim_number}</Row>}
+        {claim.handled_by === 'brokersuite360' && (
+          <Row label="Handled by">BrokerSuite360</Row>
+        )}
+        {claim.external_claim_number && (
+          <Row label="External claim no.">{claim.external_claim_number}</Row>
+        )}
+        {claim.external_status_label && (
+          <Row label="External status">{claim.external_status_label}</Row>
+        )}
         {claim.coverType && <Row label="Cover">{claim.coverType}</Row>}
       </dl>
 

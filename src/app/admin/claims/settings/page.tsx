@@ -10,6 +10,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ClaimSurface, claimsPageClass } from '../claim-ui'
 import { CLAIMS_ORG_STORAGE_KEY } from '../claims-org'
+import { SettingsClaimHandler } from './settings-claim-handler'
 import { SettingsDocumentRequirements } from './settings-document-requirements'
 import { SettingsEmailTemplates } from './settings-email-templates'
 import { SettingsHero, type SettingsTab } from './settings-hero'
@@ -109,6 +110,11 @@ export function ClaimsSettingsPage() {
           isLoading={templatesQuery.isLoading}
           orgContextHeaders={orgContextHeaders}
           onSaved={() => void templatesQuery.refetch()}
+        />
+      ) : tab === 'handler' ? (
+        <SettingsClaimHandler
+          orgContextHeaders={orgContextHeaders}
+          selectedLocationId={selectedLocationId}
         />
       ) : (
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">

@@ -100,7 +100,12 @@ export function ClaimsDetailPage() {
             <>
               <ClaimHero
                 claim={claim}
-                actions={(
+                actions={claim.handled_by === 'brokersuite360' ? (
+                  <p className="max-w-xs text-right text-xs text-white/70">
+                    Status and acknowledgement are owned by BrokerSuite360.
+                    {claim.external_claim_number ? ` External: ${claim.external_claim_number}` : ''}
+                  </p>
+                ) : (
                   <ClaimActions
                     claim={claim}
                     orgContextHeaders={orgContextHeaders}
@@ -115,12 +120,22 @@ export function ClaimsDetailPage() {
               {/* Row 1: details, documents, audit trail */}
               <div className="grid items-start gap-4 lg:grid-cols-[1fr_1.35fr_0.9fr]">
                 <ClaimDetailsCard claim={claim} />
-                <ClaimDocuments
-                  claim={claim}
-                  orgContextHeaders={orgContextHeaders}
-                  onChanged={refresh}
-                  onRequested={() => setEmailHint('document_request')}
-                />
+                {claim.handled_by === 'brokersuite360' ? (
+                  <ClaimSurface rounded="3xl" padding="md">
+                    <h3 className="text-lg font-bold">External documents</h3>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      Document checklists for BrokerSuite360 claims are managed in BrokerSuite360
+                      until post-registration uploads are enabled.
+                    </p>
+                  </ClaimSurface>
+                ) : (
+                  <ClaimDocuments
+                    claim={claim}
+                    orgContextHeaders={orgContextHeaders}
+                    onChanged={refresh}
+                    onRequested={() => setEmailHint('document_request')}
+                  />
+                )}
                 <ClaimTimeline
                   history={claim.history}
                   nextStatusLabel={nextStatusLabel(claim.status, claim.allowedNextStatuses)}
@@ -128,20 +143,22 @@ export function ClaimsDetailPage() {
               </div>
 
               {/* Row 2: write an email, and the log of what was sent */}
-              <div className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
-                <ClaimEmail
-                  claim={claim}
-                  preferredTemplate={emailHint}
-                  statusEmail={statusEmail}
-                  orgContextHeaders={orgContextHeaders}
-                  onSent={refresh}
-                />
-                <EmailLogCard
-                  logs={claim.emails}
-                  insurerEmailMissing={!claim.insurerClaimsEmail}
-                  insurerName={claim.insurerName}
-                />
-              </div>
+              {claim.handled_by === 'brokersuite360' ? null : (
+                <div className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
+                  <ClaimEmail
+                    claim={claim}
+                    preferredTemplate={emailHint}
+                    statusEmail={statusEmail}
+                    orgContextHeaders={orgContextHeaders}
+                    onSent={refresh}
+                  />
+                  <EmailLogCard
+                    logs={claim.emails}
+                    insurerEmailMissing={!claim.insurerClaimsEmail}
+                    insurerName={claim.insurerName}
+                  />
+                </div>
+              )}
             </>
           )}
         </>

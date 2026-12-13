@@ -31,6 +31,11 @@ export function ListTable({ claims }: { claims: DashboardClaimRow[] }) {
                 <td className="py-3 pl-2 pr-3">
                   <Link to={claimsDetailPath(claim.uuid)} className="font-semibold hover:underline">
                     {claim.claim_number}
+                    {claim.external_claim_number ? (
+                      <span className="mt-0.5 block text-[10px] font-normal text-muted-foreground">
+                        Ext: {claim.external_claim_number}
+                      </span>
+                    ) : null}
                   </Link>
                   <p className="text-xs text-muted-foreground">
                     {[claim.registration_number, claim.claimType].filter(Boolean).join(' · ') || '—'}

@@ -5,6 +5,7 @@ import { UseApiQuery } from '@/hooks/hooks'
 import type { SubmitResponse } from '@/types/types'
 import {
   CLAIMS_API,
+  normalizeClaimHandlerSettings,
   normalizeClaimsDashboard,
   normalizeDashboardClaimRow,
   readPaginated,
@@ -62,6 +63,14 @@ export function ClaimsDashboardPage() {
     queryOptions: { enabled: canFetch },
   })
   const dashboard = normalizeClaimsDashboard(dashboardQuery.data)
+
+  const handlerQuery = UseApiQuery<SubmitResponse>({
+    url: CLAIMS_API.claimHandler,
+    queryKey: [CLAIMS_API.claimHandler, selectedLocationId || null],
+    config: requestConfig,
+    queryOptions: { enabled: canFetch },
+  })
+  const isBrokerSuite = normalizeClaimHandlerSettings(handlerQuery.data).handledBy === 'brokersuite360'
 
   // Query-string for GET claims. `undefined` values are left out of the URL by axios.
   const tableParams = {
@@ -158,7 +167,7 @@ export function ClaimsDashboardPage() {
         />
       ) : (
         <>
-          <DashboardHero header={dashboard?.header ?? null} />
+          <DashboardHero header={dashboard?.header ?? null} isBrokerSuite={isBrokerSuite} />
 
           {dashboardQuery.isError ? (
             <ClaimSurface padding="sm">
