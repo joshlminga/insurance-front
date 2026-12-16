@@ -57,7 +57,7 @@ export function Bs360SearchHero({
             </Link>
           </p>
           <p className="mt-2 text-sm text-white/50">
-            Enter policy number and vehicle plate. Acensure and BrokerSuite360 are checked together.
+            Enter policy number and vehicle plate. Search stays on BrokerSuite360.
           </p>
         </div>
 

@@ -19,6 +19,7 @@ import { CLAIMS_ORG_STORAGE_KEY } from '../claims-org'
 import { ClaimSurface, claimsPageClass } from '../claim-ui'
 import { ClaimActions } from './claim-actions'
 import { ClaimDetailsCard } from './claim-details-card'
+import { Bs360ExternalDocuments } from './bs360-external-documents'
 import { ClaimDocuments } from './claim-documents'
 import { ClaimEmail } from './claim-email'
 import { ClaimHero } from './claim-hero'
@@ -118,16 +119,14 @@ export function ClaimsDetailPage() {
               <ClaimKpis claim={claim} />
 
               {/* Row 1: details, documents, audit trail */}
-              <div className="grid items-start gap-4 lg:grid-cols-[1fr_1.35fr_0.9fr]">
+              <div className="grid items-stretch gap-4 lg:grid-cols-[1fr_1.35fr_0.9fr]">
                 <ClaimDetailsCard claim={claim} />
                 {claim.handled_by === 'brokersuite360' ? (
-                  <ClaimSurface rounded="3xl" padding="md">
-                    <h3 className="text-lg font-bold">External documents</h3>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Document checklists for BrokerSuite360 claims are managed in BrokerSuite360
-                      until post-registration uploads are enabled.
-                    </p>
-                  </ClaimSurface>
+                  <Bs360ExternalDocuments
+                    claim={claim}
+                    orgContextHeaders={orgContextHeaders}
+                    onChanged={refresh}
+                  />
                 ) : (
                   <ClaimDocuments
                     claim={claim}
@@ -144,7 +143,7 @@ export function ClaimsDetailPage() {
 
               {/* Row 2: write an email, and the log of what was sent */}
               {claim.handled_by === 'brokersuite360' ? null : (
-                <div className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
+                <div className="grid items-stretch gap-4 lg:grid-cols-[1.6fr_1fr]">
                   <ClaimEmail
                     claim={claim}
                     preferredTemplate={emailHint}

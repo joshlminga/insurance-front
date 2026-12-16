@@ -22,7 +22,7 @@ const none = <span className="font-normal text-muted-foreground">—</span>
 /** Left card: the policy and the loss, as saved on the claim. */
 export function ClaimDetailsCard({ claim }: { claim: ClaimDetail }) {
   return (
-    <ClaimSurface rounded="3xl" padding="md" className="flex flex-col">
+    <ClaimSurface rounded="3xl" padding="md" className="flex h-full flex-col">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h3 className="text-lg font-bold">

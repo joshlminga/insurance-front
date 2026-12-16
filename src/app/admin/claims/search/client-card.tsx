@@ -19,10 +19,12 @@ type ClientCardProps = {
   /** The term currently searched, so we do not offer to search the same email again. */
   query: string | null
   onSearchEmail: (email: string) => void
+  /** BrokerSuite360 search is policy + plate, so hide the Acensure email shortcut there. */
+  allowEmailSearch?: boolean
 }
 
 /** Right-hand card: who the client is, what vehicle, and how much history they have. */
-export function ClientCard({ hit, query, onSearchEmail }: ClientCardProps) {
+export function ClientCard({ hit, query, onSearchEmail, allowEmailSearch = true }: ClientCardProps) {
   const vehicle = hitVehicle(hit)
   const makeModel = [vehicle?.make, vehicle?.model].filter(Boolean).join(' ')
   const alreadySearchedByEmail = Boolean(hit.insuredEmail && query?.toLowerCase() === hit.insuredEmail.toLowerCase())
@@ -47,7 +49,7 @@ export function ClientCard({ hit, query, onSearchEmail }: ClientCardProps) {
         </Row>
       </dl>
 
-      {hit.insuredEmail && !alreadySearchedByEmail && (
+      {allowEmailSearch && hit.insuredEmail && !alreadySearchedByEmail && (
         <Button
           type="button"
           variant="outline"

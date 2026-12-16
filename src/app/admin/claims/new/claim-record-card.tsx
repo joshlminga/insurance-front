@@ -37,6 +37,10 @@ export function ClaimRecordCard({ claim }: { claim: RegisteredClaim }) {
       </div>
 
       <dl className="mt-2">
+        <Row label="Claim no.">{claim.claimNumber}</Row>
+        {claim.handledBy === 'brokersuite360' ? (
+          <Row label="BrokerSuite360">{claim.externalClaimNumber ?? none}</Row>
+        ) : null}
         <Row label="Policy" sub={claim.insurerName}>{claim.policyNumber ?? none}</Row>
         <Row label="Vehicle" sub={claim.vehicleLabel}>
           {claim.registration ? (

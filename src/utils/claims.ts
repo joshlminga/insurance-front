@@ -23,6 +23,7 @@ export const CLAIMS_API = {
   recheck: (uuid: string) => `claims/${uuid}/recheck`,
   documentUpload: (uuid: string, expectedDocumentId: number | string) =>
     `claims/${uuid}/documents/${expectedDocumentId}/files`,
+  externalDocumentUpload: (uuid: string) => `claims/${uuid}/external-documents`,
   documentRequest: (uuid: string) => `claims/${uuid}/documents/request`,
   documentReview: (uuid: string, documentId: number | string) =>
     `claims/${uuid}/documents/${documentId}/review`,
@@ -379,10 +380,30 @@ export type ClaimDetail = ClaimListRow & {
   registeredAt: string | null
   allowedNextStatuses: { value: string; label: string }[]
   documents: ClaimDocumentSlot[]
+  /** BrokerSuite360 checklist stored in Acensure. Null on Acensure360 claims. */
+  externalDocuments: ExternalClaimDocuments | null
   missingDocuments: MissingDocument[]
   history: ClaimHistoryItem[]
   emails: ClaimEmailLog[]
   banners: GateBanner[]
+}
+
+export type ExternalClaimDocumentItem = {
+  id: number
+  title: string
+  preselected: boolean
+  state: 'on_file' | 'attached' | 'outstanding' | string
+  originalName: string | null
+  downloadUrl: string | null
+}
+
+export type ExternalClaimDocuments = {
+  deferred: boolean
+  received: number[]
+  outstanding: number[]
+  items: ExternalClaimDocumentItem[]
+  outstandingDocuments: { id: number; title: string }[]
+  upstreamPending: boolean
 }
 
 export type ClaimPremium = {
@@ -1456,6 +1477,7 @@ export function normalizeClaimDetail(body: JsonBody | null | undefined): ClaimDe
     registeredAt: pickString(record, ['created_at']),
     allowedNextStatuses: readStatusOptions(record.allowed_next_statuses ?? record.next_statuses),
     documents: readClaimDocuments(record),
+    externalDocuments: readExternalDocuments(record.external_documents),
     missingDocuments: readMissingDocuments(record.missing_documents),
     history: readHistory(record),
     emails: readEmailsFromRecord(record),
@@ -1505,6 +1527,9 @@ export function readCreatedClaim(body: JsonBody | null | undefined): { claimNumb
 export type RegisteredClaim = {
   claimNumber: string
   uuid: string | null
+  /** BrokerSuite360 claim_no (BRK/CLM/...), when this claim was registered externally. */
+  externalClaimNumber: string | null
+  handledBy: 'acensure360' | 'brokersuite360'
   status: string | null
   statusLabel: string | null
   /** YYYY-MM-DD */
@@ -1534,6 +1559,8 @@ export type RegisteredClaim = {
   registeredBy: string | null
   /** ISO time the claim was created. */
   registeredAt: string | null
+  /** True when files/checklist were saved in Acensure and not yet sent to BrokerSuite360. */
+  documentsDeferred: boolean
 }
 
 const SATISFIED_DOCUMENT_STATES = ['linked', 'received', 'accepted']
@@ -1568,6 +1595,8 @@ export function normalizeRegisteredClaim(body: JsonBody | null | undefined): Reg
   return {
     claimNumber,
     uuid: pickString(record, ['uuid']),
+    externalClaimNumber: pickString(record, ['external_claim_number']),
+    handledBy: pickString(record, ['handled_by']) === 'brokersuite360' ? 'brokersuite360' : 'acensure360',
     status: pickString(record, ['status']),
     statusLabel: pickString(record, ['status_label']),
     dueDate: dateOnly(pickString(tat, ['due_date'])),
@@ -1603,6 +1632,34 @@ export function normalizeRegisteredClaim(body: JsonBody | null | undefined): Reg
       : null,
     registeredBy: personName(record, ['reported_by']),
     registeredAt: pickString(record, ['created_at']),
+    documentsDeferred: data?.documents_deferred === true,
+  }
+}
+
+function readExternalDocuments(value: unknown): ExternalClaimDocuments | null {
+  if (!isRecord(value)) return null
+  const items = Array.isArray(value.items) ? value.items.filter(isRecord) : []
+  const outstandingDocuments = Array.isArray(value.outstanding_documents)
+    ? value.outstanding_documents.filter(isRecord)
+    : []
+
+  return {
+    deferred: value.deferred === true,
+    received: Array.isArray(value.received) ? value.received.map((id) => Number(id)).filter((id) => id > 0) : [],
+    outstanding: Array.isArray(value.outstanding) ? value.outstanding.map((id) => Number(id)).filter((id) => id > 0) : [],
+    items: items.map((item) => ({
+      id: Number(item.id ?? 0),
+      title: pickString(item, ['title']) ?? 'Document',
+      preselected: item.preselected === true,
+      state: pickString(item, ['state']) ?? 'outstanding',
+      originalName: pickString(item, ['original_name']),
+      downloadUrl: pickString(item, ['download_url']),
+    })).filter((item) => item.id > 0),
+    outstandingDocuments: outstandingDocuments.map((item) => ({
+      id: Number(item.id ?? 0),
+      title: pickString(item, ['title']) ?? 'Document',
+    })).filter((item) => item.id > 0),
+    upstreamPending: value.upstream_pending !== false,
   }
 }
 

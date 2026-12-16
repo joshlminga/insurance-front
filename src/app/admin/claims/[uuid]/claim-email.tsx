@@ -268,7 +268,7 @@ export function ClaimEmail({
   }
 
   return (
-    <ClaimSurface rounded="3xl" padding="md">
+    <ClaimSurface rounded="3xl" padding="md" className="h-full">
       {/* Scroll target used when a status change hands over its email. */}
       <div ref={surfaceRef} className="scroll-mt-6" aria-hidden />
       <form className="grid content-start gap-4" onSubmit={(event) => event.preventDefault()}>

@@ -32,7 +32,7 @@ export function ClaimTimeline({
   const rows = oldestFirst(history)
 
   return (
-    <ClaimSurface rounded="3xl" padding="md" className="flex flex-col gap-3">
+    <ClaimSurface rounded="3xl" padding="md" className="flex h-full flex-col gap-3">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h3 className="text-lg font-bold">

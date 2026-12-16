@@ -740,6 +740,32 @@ describe('normalizeRegisteredClaim', () => {
     })
   })
 
+  it('keeps the BrokerSuite360 claim number when the API sends it', () => {
+    const claim = normalizeRegisteredClaim({
+      data: {
+        claim_number: 'CL-1',
+        claim: {
+          uuid: 'claim-uuid',
+          handled_by: 'brokersuite360',
+          external_claim_number: 'BRK/CLM/2026/0013',
+        },
+      },
+    })
+    expect(claim.handledBy).toBe('brokersuite360')
+    expect(claim.externalClaimNumber).toBe('BRK/CLM/2026/0013')
+    expect(claim.documentsDeferred).toBe(false)
+  })
+
+  it('reads documents_deferred from the BrokerSuite360 register response', () => {
+    const claim = normalizeRegisteredClaim({
+      data: {
+        documents_deferred: true,
+        claim: { uuid: 'claim-uuid', claim_number: 'CL-1', handled_by: 'brokersuite360' },
+      },
+    })
+    expect(claim.documentsDeferred).toBe(true)
+  })
+
   it('falls back to "Claim saved" without a claim number', () => {
     expect(normalizeRegisteredClaim({ data: {} }).claimNumber).toBe('Claim saved')
     expect(normalizeRegisteredClaim(null).claimNumber).toBe('Claim saved')
@@ -805,6 +831,48 @@ describe('normalizeClaimDetail extras', () => {
     const bare = normalizeClaimDetail({ data: { uuid: 'x', claim_number: 'CLM-2', status: 'claim_notified' } })
     expect(bare?.premium).toBeNull()
     expect(bare?.coverType).toBeNull()
+  })
+
+  it('reads BrokerSuite360 local documents from claim detail', () => {
+    const detail = normalizeClaimDetail({
+      data: {
+        uuid: 'claim-bs',
+        claim_number: 'CLM-BS',
+        status: 'claim_notified',
+        handled_by: 'brokersuite360',
+        external_documents: {
+          deferred: true,
+          received: [8],
+          outstanding: [9],
+          items: [
+            { id: 4, title: 'Claims Form', preselected: true, state: 'on_file' },
+            {
+              id: 8,
+              title: 'Copy Of Valid Driving License',
+              preselected: false,
+              state: 'attached',
+              original_name: 'licence.pdf',
+              download_url: 'https://files.test/licence.pdf',
+            },
+            { id: 9, title: 'Copy Of Identification Card', preselected: false, state: 'outstanding' },
+          ],
+          outstanding_documents: [{ id: 9, title: 'Copy Of Identification Card' }],
+          upstream_pending: true,
+        },
+      },
+    })
+    expect(detail?.externalDocuments).toMatchObject({
+      deferred: true,
+      received: [8],
+      outstanding: [9],
+      upstreamPending: true,
+    })
+    expect(detail?.externalDocuments?.items[1]).toMatchObject({
+      id: 8,
+      state: 'attached',
+      originalName: 'licence.pdf',
+      downloadUrl: 'https://files.test/licence.pdf',
+    })
   })
 })
 

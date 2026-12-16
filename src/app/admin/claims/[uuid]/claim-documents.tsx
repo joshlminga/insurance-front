@@ -289,7 +289,7 @@ export function ClaimDocuments({
   })
 
   return (
-    <ClaimSurface rounded="3xl" padding="md" className="flex flex-col gap-3">
+    <ClaimSurface rounded="3xl" padding="md" className="flex h-full flex-col gap-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-lg font-bold">

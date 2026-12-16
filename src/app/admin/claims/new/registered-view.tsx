@@ -28,6 +28,15 @@ export function RegisteredView({ claim, onRegisterAnother }: RegisteredViewProps
     <div className="flex flex-col gap-4">
       <RegisteredHero claim={claim} />
 
+      {claim.documentsDeferred ? (
+        <ClaimSurface rounded="3xl" padding="sm" className="border-amber-200 bg-amber-50">
+          <p className="text-sm text-amber-950">
+            Document files are saved in Acensure and have not been sent to BrokerSuite360 yet.
+            You can attach remaining items from the claim page.
+          </p>
+        </ClaimSurface>
+      ) : null}
+
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="flex flex-col gap-4 lg:col-span-2">
           <NextStepsCard claim={claim} />

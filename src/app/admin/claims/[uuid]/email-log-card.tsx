@@ -48,7 +48,7 @@ export function EmailLogCard({
   const newestFirst = [...logs].sort((a, b) => new Date(b.at ?? 0).getTime() - new Date(a.at ?? 0).getTime())
 
   return (
-    <ClaimSurface rounded="3xl" padding="md" className="flex flex-col gap-4">
+    <ClaimSurface rounded="3xl" padding="md" className="flex h-full flex-col gap-4">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h3 className="text-lg font-bold">

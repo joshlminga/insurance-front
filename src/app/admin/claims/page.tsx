@@ -156,6 +156,7 @@ export function ClaimsMotorPage() {
           selectedLocationId={selectedLocationId}
           initialPolicy={bs360Policy}
           initialPlate={bs360Plate}
+          canViewCertificate={canViewCertificate}
         />
       ) : (
         <>
