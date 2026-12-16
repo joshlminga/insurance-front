@@ -77,8 +77,17 @@ export function ClaimDetailsCard({ claim }: { claim: ClaimDetail }) {
         {claim.external_claim_number && (
           <Row label="External claim no.">{claim.external_claim_number}</Row>
         )}
-        {claim.external_status_label && (
-          <Row label="External status">{claim.external_status_label}</Row>
+        {(claim.externalStatus?.label || claim.external_status_label) && (
+          <Row label="External status">{claim.externalStatus?.label ?? claim.external_status_label}</Row>
+        )}
+        {claim.externalStatus?.acknowledgementStatus && (
+          <Row label="Acknowledgement">{claim.externalStatus.acknowledgementStatus}</Row>
+        )}
+        {claim.externalStatus?.waitingOn?.label && (
+          <Row label="Waiting on">{claim.externalStatus.waitingOn.label}</Row>
+        )}
+        {claim.externalStatus?.rejectionReason && (
+          <Row label="Rejection reason">{claim.externalStatus.rejectionReason}</Row>
         )}
         {claim.coverType && <Row label="Cover">{claim.coverType}</Row>}
       </dl>

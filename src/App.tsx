@@ -41,6 +41,8 @@ const CreditFailedPage = lazy(() => import("./app/payment/credit/failed/page").t
 const PaystackReturnPage = lazy(() => import("./app/payment/paystack/return/page").then(m => ({ default: m.PaystackReturnPage })))
 const PaystackSuccessPage = lazy(() => import("./app/payment/paystack/success/page").then(m => ({ default: m.PaystackSuccessPage })))
 const PaystackFailedPage = lazy(() => import("./app/payment/paystack/failed/page").then(m => ({ default: m.PaystackFailedPage })))
+const CashPendingPage = lazy(() => import("./app/payment/cash/pending/page").then(m => ({ default: m.CashPendingPage })))
+const CashSuccessPage = lazy(() => import("./app/payment/cash/success/page").then(m => ({ default: m.CashSuccessPage })))
 const CustomerProfileLayout = lazy(() => import("./app/customer/profile-settings/layout").then(m => ({ default: m.CustomerProfileLayout })))
 const AccountSettingsPage = lazy(() => import("./app/customer/profile-settings/settings").then(m => ({ default: m.AccountSettingsPage })))
 const CustomerClaimsPage = lazy(() => import("./app/customer/profile-settings/claims").then(m => ({ default: m.CustomerClaimsPage })))
@@ -502,6 +504,20 @@ export const router = createBrowserRouter([
                 <PaystackFailedPage />
               </S>
           },
+          {
+            path: "cash/pending",
+            element:
+              <S>
+                <CashPendingPage />
+              </S>
+          },
+          {
+            path: "cash/success",
+            element:
+              <S>
+                <CashSuccessPage />
+              </S>
+          },
         ],
       },
 
@@ -854,6 +870,14 @@ export const router = createBrowserRouter([
           {
             path: "payment/paystack/failed",
             element: <S><PaystackFailedPage /></S>,
+          },
+          {
+            path: "payment/cash/pending",
+            element: <S><CashPendingPage /></S>,
+          },
+          {
+            path: "payment/cash/success",
+            element: <S><CashSuccessPage /></S>,
           },
           {
             path: "quotations/motor-quotations/fetch",

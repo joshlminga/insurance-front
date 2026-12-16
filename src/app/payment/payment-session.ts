@@ -14,7 +14,7 @@ function isAdminTravelPaymentActive(): boolean {
     return sessionStorage.getItem(ADMIN_ACTIVE_QUOTATION_PRODUCT_KEY) === 'travel'
 }
 
-export type PaymentMethodKey = 'mpesa' | 'credit' | 'paystack'
+export type PaymentMethodKey = 'mpesa' | 'credit' | 'paystack' | 'cash'
 
 export type PaymentOutcome = 'success' | 'failed' | 'pending'
 
@@ -94,6 +94,12 @@ export function getPaymentStatusPath(method: PaymentMethodKey, outcome: PaymentO
     }
     if (method === 'paystack' && outcome === 'success') {
         return isAdmin ? EROUTES.ADMIN_PAYMENT_PAYSTACK_SUCCESS : EROUTES.PAYMENT_PAYSTACK_SUCCESS
+    }
+    if (method === 'cash' && outcome === 'pending') {
+        return isAdmin ? EROUTES.ADMIN_PAYMENT_CASH_PENDING : EROUTES.PAYMENT_CASH_PENDING
+    }
+    if (method === 'cash' && outcome === 'success') {
+        return isAdmin ? EROUTES.ADMIN_PAYMENT_CASH_SUCCESS : EROUTES.PAYMENT_CASH_SUCCESS
     }
     return isAdmin ? EROUTES.ADMIN_PAYMENT_PAYSTACK_FAILED : EROUTES.PAYMENT_PAYSTACK_FAILED
 }

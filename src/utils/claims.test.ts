@@ -35,6 +35,9 @@ import {
   readCreatedClaim,
   readEmailPreview,
   claimProgress,
+  brokersuiteClaimProgress,
+  formatReviewWait,
+  normalizePolicyClaims,
   documentsProgress,
   emailLogCounts,
   formatClaimDateTime,
@@ -874,6 +877,45 @@ describe('normalizeClaimDetail extras', () => {
       downloadUrl: 'https://files.test/licence.pdf',
     })
   })
+
+  it('reads BrokerSuite360 status fields from claim detail', () => {
+    const detail = normalizeClaimDetail({
+      data: {
+        uuid: 'claim-bs',
+        claim_number: 'CLM-BS',
+        status: 'claim_notified',
+        handled_by: 'brokersuite360',
+        external_status_label: 'Pending Acknowledgement',
+        external_status: {
+          acknowledgement_status: 'pending',
+          label: 'Pending Acknowledgement',
+          date: '2026-12-11T08:03:14+03:00',
+          waiting_on: { code: 'broker', label: 'Broker' },
+          review_seconds: 307,
+          review_complete: false,
+          rejection_reason: null,
+          expected_turnaround_days: null,
+          history: [
+            { event: 'received', label: 'Claim received', date: '2026-12-11T08:03:14+03:00' },
+          ],
+        },
+      },
+    })
+
+    expect(detail?.status).toBe('claim_notified')
+    expect(detail?.status_label).toBe('Pending Acknowledgement')
+    expect(detail?.externalStatus).toMatchObject({
+      acknowledgementStatus: 'pending',
+      label: 'Pending Acknowledgement',
+      reviewSeconds: 307,
+      reviewComplete: false,
+    })
+    expect(detail?.externalStatus?.waitingOn?.label).toBe('Broker')
+    expect(detail?.externalStatus?.history[0]).toMatchObject({
+      event: 'received',
+      label: 'Claim received',
+    })
+  })
 })
 
 describe('claimProgress', () => {
@@ -934,6 +976,100 @@ describe('claimProgress', () => {
     expect(steps[0].at).toBe('2026-12-01T13:30:00+00:00')
     expect(steps[1].at).toBe('2026-12-03T09:00:00+00:00')
     expect(steps[3].at).toBeNull()
+  })
+})
+
+describe('brokersuiteClaimProgress', () => {
+  const pending = {
+    acknowledgementStatus: 'pending',
+    label: 'Pending Acknowledgement',
+    date: '2026-12-11T08:03:14+03:00',
+    waitingOn: { code: 'broker', label: 'Broker' },
+    reviewSeconds: 307,
+    reviewComplete: false,
+    rejectionReason: null,
+    expectedTurnaroundDays: null,
+    history: [{ event: 'received', label: 'Claim received', date: '2026-12-11T08:03:14+03:00' }],
+  }
+
+  it('ticks step 1 and waits on acknowledgement while pending', () => {
+    const steps = brokersuiteClaimProgress(pending)
+    expect(steps.map((step) => step.state)).toEqual(['done', 'current', 'upcoming', 'upcoming'])
+    expect(steps[1].hint).toContain('Waiting on Broker')
+    expect(steps[1].hint).toContain('5 min')
+    expect(formatReviewWait(307)).toBe('5 min')
+  })
+
+  it('flags a pending claim after 24 hours', () => {
+    const steps = brokersuiteClaimProgress({ ...pending, reviewSeconds: 24 * 60 * 60 })
+    expect(steps[1].hint).toContain('Over 24 hours')
+  })
+
+  it('moves an acknowledged claim toward decision using the live label', () => {
+    const steps = brokersuiteClaimProgress({
+      ...pending,
+      acknowledgementStatus: 'acknowledged',
+      label: 'Under Assessment',
+      waitingOn: { code: 'underwriter', label: 'Underwriter' },
+      reviewComplete: true,
+    })
+    expect(steps.map((step) => step.state)).toEqual(['done', 'done', 'current', 'upcoming'])
+    expect(steps[1].title).toBe('Under Assessment')
+    expect(steps[2].hint).toBe('Waiting on Underwriter')
+  })
+
+  it('shows Not Accepted and the rejection reason', () => {
+    const steps = brokersuiteClaimProgress({
+      ...pending,
+      acknowledgementStatus: 'rejected',
+      label: 'Not Accepted',
+      rejectionReason: 'Policy not in force',
+      waitingOn: null,
+      reviewComplete: true,
+    })
+    expect(steps.map((step) => step.state)).toEqual(['done', 'done', 'done', 'upcoming'])
+    expect(steps[2].title).toBe('Not Accepted')
+    expect(steps[2].hint).toBe('Policy not in force')
+  })
+})
+
+describe('normalizePolicyClaims', () => {
+  it('keeps the local uuid when Acensure already saved the claim', () => {
+    const rows = normalizePolicyClaims({
+      data: [
+        {
+          uuid: 'local-1',
+          claim_no: 'BRK/CLM/2026/0012',
+          claim_type: 'Windscreen Claim',
+          acknowledgement_status: 'pending',
+          status_label: 'Pending Acknowledgement',
+          waiting_on: { code: 'broker', label: 'Broker' },
+          received_at: '2026-12-11T08:03:14+03:00',
+          can_open: true,
+        },
+        {
+          uuid: null,
+          claim_no: 'BRK/CLM/2026/0099',
+          claim_type: 'Theft Claim',
+          status_label: 'Pending Acknowledgement',
+          can_open: false,
+        },
+      ],
+      pagination: { current_page: 1, last_page: 1, per_page: 25, total: 2 },
+    })
+
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toMatchObject({
+      uuid: 'local-1',
+      claimNo: 'BRK/CLM/2026/0012',
+      waitingOnLabel: 'Broker',
+      canOpen: true,
+    })
+    expect(rows[1]).toMatchObject({
+      uuid: null,
+      claimNo: 'BRK/CLM/2026/0099',
+      canOpen: false,
+    })
   })
 })
 

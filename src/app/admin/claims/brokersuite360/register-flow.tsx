@@ -5,13 +5,16 @@ import { cn } from '@/lib/utils'
 import type { SubmitResponse } from '@/types/types'
 import {
   CLAIMS_API,
+  formatClaimDisplayDate,
   formatDayMonthYear,
+  normalizePolicyClaims,
   type PolicySearchHit,
   type RegisteredClaim,
 } from '@/utils/claims'
+import { claimsDetailPath } from '@/utils/enums'
 import { extractErrorMessage } from '@/utils/helpers'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ClaimSurface } from '../claim-ui'
 import { RegisteredView } from '../new/registered-view'
 import { ClientCard } from '../search/client-card'
@@ -100,6 +103,25 @@ export function BrokerSuite360RegisterFlow({
 
   const vehicles = useMemo(() => normalizeVehicles(searchBs.data), [searchBs.data])
   const isSearching = Boolean(submittedPolicy) && searchBs.isFetching && flowStep === 'search'
+
+  // After a successful vehicle search, also list this policy's existing BrokerSuite360 claims.
+  const policyClaimsQuery = UseApiQuery<SubmitResponse>({
+    url: CLAIMS_API.bs360Claims,
+    queryKey: [CLAIMS_API.bs360Claims, submittedPolicy, selectedLocationId],
+    params: {
+      policy_number: submittedPolicy || undefined,
+      per_page: 25,
+      page: 1,
+    },
+    config: orgConfig,
+    queryOptions: {
+      enabled: Boolean(submittedPolicy) && searchBs.isSuccess && flowStep === 'search',
+      retry: false,
+      refetchOnWindowFocus: false,
+      staleTime: 30_000,
+    },
+  })
+  const policyClaims = useMemo(() => normalizePolicyClaims(policyClaimsQuery.data), [policyClaimsQuery.data])
 
   useActionWaitHold('claims-bs360-search', isSearching, {
     detail: 'Searching BrokerSuite360.',
@@ -305,6 +327,66 @@ export function BrokerSuite360RegisterFlow({
               ))}
             </div>
           )}
+
+          <div className="space-y-3 pt-2">
+            <h3 className="text-lg font-bold">
+              Claims on this policy
+              <span className="ml-2 text-sm font-normal text-muted-foreground">({policyClaims.length})</span>
+            </h3>
+            {policyClaimsQuery.isFetching ? (
+              <ClaimSurface padding="sm">
+                <p className="text-sm text-muted-foreground">Loading claims for this policy…</p>
+              </ClaimSurface>
+            ) : null}
+            {policyClaimsQuery.isError ? (
+              <ClaimSurface padding="sm">
+                <p className="text-sm text-red-600">{extractErrorMessage(policyClaimsQuery.error)}</p>
+              </ClaimSurface>
+            ) : null}
+            {!policyClaimsQuery.isFetching && !policyClaimsQuery.isError && policyClaims.length === 0 ? (
+              <ClaimSurface padding="sm">
+                <p className="text-sm text-muted-foreground">
+                  BrokerSuite360 has no claims on this policy yet. Click a vehicle to register one.
+                </p>
+              </ClaimSurface>
+            ) : null}
+            {policyClaims.length > 0 ? (
+              <div className="grid gap-3">
+                {policyClaims.map((row) => {
+                  const body = (
+                    <ClaimSurface padding="md" className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-bold">{row.claimNo}</p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {[row.claimType, row.statusLabel].filter(Boolean).join(' · ') || 'Claim'}
+                        </p>
+                        {row.waitingOnLabel ? (
+                          <p className="mt-1 text-xs text-muted-foreground">Waiting on {row.waitingOnLabel}</p>
+                        ) : null}
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Received {row.receivedAt ? formatClaimDisplayDate(row.receivedAt) : '—'}
+                        </p>
+                      </div>
+                      <p className="text-xs font-semibold text-muted-foreground">
+                        {row.canOpen && row.uuid ? 'Open claim' : 'Saved only in BrokerSuite360'}
+                      </p>
+                    </ClaimSurface>
+                  )
+
+                  // Local Acensure rows can be opened. Upstream-only claims stay visible at a glance.
+                  if (row.canOpen && row.uuid) {
+                    return (
+                      <Link key={row.claimNo} to={claimsDetailPath(row.uuid)} className="block">
+                        {body}
+                      </Link>
+                    )
+                  }
+
+                  return <div key={row.claimNo}>{body}</div>
+                })}
+              </div>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </div>

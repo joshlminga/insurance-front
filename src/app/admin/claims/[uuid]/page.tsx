@@ -13,7 +13,7 @@ import {
 import { EROUTES } from '@/utils/enums'
 import { extractErrorMessage } from '@/utils/helpers'
 import { Building2, FileText } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { CLAIMS_ORG_STORAGE_KEY } from '../claims-org'
 import { ClaimSurface, claimsPageClass } from '../claim-ui'
@@ -37,6 +37,8 @@ export function ClaimsDetailPage() {
   const [emailHint, setEmailHint] = useState<string | null>(null)
   /** Status update email returned by the last status change. `key` changes each time so the composer re-applies it. */
   const [statusEmail, setStatusEmail] = useState<{ key: number; preview: EmailPreview } | null>(null)
+  /** True after the first load shows this claim is handled by BrokerSuite360. */
+  const [pollBrokerSuite, setPollBrokerSuite] = useState(false)
   const {
     isBypass,
     selectedLocationId,
@@ -50,10 +52,21 @@ export function ClaimsDetailPage() {
     url: CLAIMS_API.claim(uuid),
     queryKey: ['claims/detail', uuid, selectedLocationId || null],
     config: orgContextHeaders ? { headers: orgContextHeaders } : undefined,
-    queryOptions: { enabled: canFetch && Boolean(uuid) },
+    queryOptions: {
+      enabled: canFetch && Boolean(uuid),
+      // 120s poll only after we know this is a BrokerSuite360 claim. Hidden tabs do not poll.
+      refetchInterval: pollBrokerSuite ? 120_000 : false,
+      refetchIntervalInBackground: false,
+      refetchOnWindowFocus: true,
+    },
   })
 
   const claim = useMemo(() => normalizeClaimDetail(claimQuery.data), [claimQuery.data])
+
+  useEffect(() => {
+    setPollBrokerSuite(claim?.handled_by === 'brokersuite360')
+  }, [claim?.handled_by])
+
   const refresh = () => { void claimQuery.refetch() }
 
   return (
@@ -137,7 +150,12 @@ export function ClaimsDetailPage() {
                 )}
                 <ClaimTimeline
                   history={claim.history}
-                  nextStatusLabel={nextStatusLabel(claim.status, claim.allowedNextStatuses)}
+                  nextStatusLabel={claim.handled_by === 'brokersuite360'
+                    ? null
+                    : nextStatusLabel(claim.status, claim.allowedNextStatuses)}
+                  brokersuiteHistory={claim.handled_by === 'brokersuite360'
+                    ? (claim.externalStatus?.history ?? [])
+                    : null}
                 />
               </div>
 

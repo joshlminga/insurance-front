@@ -88,13 +88,16 @@ export const CashTabPage: React.FC = () => {
         url: BANK_PAYMENT_DETAILS_URL,
         params: purchaseSessionId ? { purchase_session_id: purchaseSessionId } : undefined,
         queryOptions: {
-            enabled: BANK_PAYMENT_DETAILS_API_ENABLED && !!purchaseSessionId,
+            // Bank details do not depend on a purchase session, so load them as soon as the cash tab opens.
+            enabled: BANK_PAYMENT_DETAILS_API_ENABLED,
             retry: 1,
         },
     })
 
     const details = bankDetailsQuery.data?.data ?? bankDetailsQuery.data
-    const showApiUnavailable = BANK_PAYMENT_DETAILS_API_ENABLED && (bankDetailsQuery.isError || (!bankDetailsQuery.isLoading && !details))
+    // Disabled/idle queries can still report isPending in TanStack Query v5, which previously left this tab stuck on "Loading".
+    const isLoadingDetails = BANK_PAYMENT_DETAILS_API_ENABLED && bankDetailsQuery.isFetching
+    const showApiUnavailable = BANK_PAYMENT_DETAILS_API_ENABLED && (bankDetailsQuery.isError || (!isLoadingDetails && !details))
     const paymentOptions = buildPaymentOptions(BANK_PAYMENT_DETAILS_API_ENABLED ? details : undefined)
 
     return (
@@ -104,7 +107,7 @@ export const CashTabPage: React.FC = () => {
                     <PaymentAmountSummary label="Amount:" />
 
                     <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        {BANK_PAYMENT_DETAILS_API_ENABLED && bankDetailsQuery.isLoading ? (
+                        {isLoadingDetails ? (
                             <p className="text-sm text-black/70">Loading payment details…</p>
                         ) : showApiUnavailable ? (
                             <p className="text-sm text-black/70">Payment details unavailable.</p>

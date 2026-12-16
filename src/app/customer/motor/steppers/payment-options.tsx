@@ -47,6 +47,7 @@ import { usePesapalPaymentFlow } from '@/hooks/use-pesapal-payment-flow'
 import { usePaystackPaymentFlow } from '@/hooks/use-paystack-payment-flow'
 import { getPaymentActionWaitDetail } from '@/lib/action-wait'
 import { submitMotorCreditPayment } from '@/app/admin/credit/credit-payment'
+import { submitMotorCashPayment } from '@/app/payment/cash-payment'
 import { CreditPendingBanner } from '@/app/admin/credit/components/CreditPendingBanner'
 import { CreditScheduleStatusPanel } from '@/app/admin/credit/components/CreditScheduleStatusPanel'
 import { storePaymentStatusSession } from '@/app/payment/payment-session'
@@ -90,6 +91,7 @@ export const PaymentOptions: React.FC<CustomerVerificationDetailsProps> = ({
         invoiceId?: string
     } | null>(null)
     const [isCreditSubmitting, setIsCreditSubmitting] = React.useState(false)
+    const [isCashSubmitting, setIsCashSubmitting] = React.useState(false)
 
     const {
         pollMode,
@@ -357,6 +359,33 @@ export const PaymentOptions: React.FC<CustomerVerificationDetailsProps> = ({
         if (usesPaystack(data)) {
             storePaymentStatusSession({ flow: 'motor', invoiceId: data.invoice_id })
             submitPaystack(data)
+            return
+        }
+
+        // Cash stays pending until Finance confirms. Do not jump to the receipt step.
+        if (data.payment_method === 'cash') {
+            if (!data.invoice_id) {
+                ShowToast.error('Invoice is missing. Please refresh and try again.')
+                return
+            }
+            if (!(data.payment_proof_receipt instanceof File)) {
+                ShowToast.error('Upload a receipt or proof of payment.')
+                return
+            }
+            setIsCashSubmitting(true)
+            storePaymentStatusSession({ flow: 'motor', invoiceId: data.invoice_id })
+            try {
+                await submitMotorCashPayment({
+                    invoiceId: data.invoice_id,
+                    proof: data.payment_proof_receipt,
+                })
+                ShowToast.success('Cash proof submitted. Waiting for Finance confirmation.')
+                navigate(`${EROUTES.PAYMENT_CASH_PENDING}?invoice_id=${encodeURIComponent(data.invoice_id)}`)
+            } catch (error) {
+                ShowToast.error(extractErrorMessage(error))
+            } finally {
+                setIsCashSubmitting(false)
+            }
             return
         }
 
@@ -690,12 +719,12 @@ export const PaymentOptions: React.FC<CustomerVerificationDetailsProps> = ({
                                 ]} />
                             <Button
                                 type="submit"
-                                disabled={isPolling || isPesapalSubmitting || isPaystackSubmitting || isCreditSubmitting || isPolicyDetailsLoading}
+                                disabled={isPolling || isPesapalSubmitting || isPaystackSubmitting || isCreditSubmitting || isCashSubmitting || isPolicyDetailsLoading}
                                 className="w-full sm:w-auto bg-[#C20C0C]/80 rounded-full hover:bg-[#C20C0C]"
                                 rightIcon={<ArrowRightCircle />}>
                                 {isPolicyDetailsLoading
                                     ? 'Loading details...'
-                                    : isPolling || isPesapalSubmitting || isPaystackSubmitting || isCreditSubmitting
+                                    : isPolling || isPesapalSubmitting || isPaystackSubmitting || isCreditSubmitting || isCashSubmitting
                                     ? 'Processing...'
                                     : 'Proceed To Payment'}
                             </Button>

@@ -265,15 +265,15 @@ export const ADMIN_MOTOR_ISSUE_COVER_FLOW_KEY = "admin_motor_issue_cover_flow"
 export const CREDIT_SUMMARY_API_ENABLED = true
 export const CREDIT_SUMMARY_URL = "credit/wallet/mine"
 
-/** Flip to true when backend bank-payment-details endpoint is ready */
-export const BANK_PAYMENT_DETAILS_API_ENABLED = false
+/** Bank details for the cash payment tab */
+export const BANK_PAYMENT_DETAILS_API_ENABLED = true
 export const BANK_PAYMENT_DETAILS_URL = "purchase/motor/bank-payment-details"
 
 /** Flip to true to show Pesapal as a card / settlement payment option */
 export const PESAPAL_PAYMENT_ENABLED = false
 
-/** Flip to true to show Cash as a payment option */
-export const CASH_PAYMENT_ENABLED = false
+/** Show Cash as a payment option */
+export const CASH_PAYMENT_ENABLED = true
 
 /** Flip to true to show Lipa na M-Pesa paybill Option 2 */
 export const LIPA_NA_MPESA_ENABLED = false

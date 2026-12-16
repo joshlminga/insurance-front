@@ -39,6 +39,8 @@ export const EROUTES = {
   PAYMENT_PAYSTACK_RETURN: '/payment/paystack/return',
   PAYMENT_PAYSTACK_SUCCESS: '/payment/paystack/success',
   PAYMENT_PAYSTACK_FAILED: '/payment/paystack/failed',
+  PAYMENT_CASH_PENDING: '/payment/cash/pending',
+  PAYMENT_CASH_SUCCESS: '/payment/cash/success',
 
   // Admin dashboard mirrors - same pages, stay inside admin Layout
   ADMIN_PAYMENT_MPESA_RETURN: `/${EPREFIX.DASHBOARD}/payment/mpesa/return`,
@@ -51,6 +53,8 @@ export const EROUTES = {
   ADMIN_PAYMENT_PAYSTACK_RETURN: `/${EPREFIX.DASHBOARD}/payment/paystack/return`,
   ADMIN_PAYMENT_PAYSTACK_SUCCESS: `/${EPREFIX.DASHBOARD}/payment/paystack/success`,
   ADMIN_PAYMENT_PAYSTACK_FAILED: `/${EPREFIX.DASHBOARD}/payment/paystack/failed`,
+  ADMIN_PAYMENT_CASH_PENDING: `/${EPREFIX.DASHBOARD}/payment/cash/pending`,
+  ADMIN_PAYMENT_CASH_SUCCESS: `/${EPREFIX.DASHBOARD}/payment/cash/success`,
   LIFE: '/life',
   PROFILE: '/profile',
   ACCOUNTSETTINGS: '/profile/account-settings',

@@ -545,6 +545,7 @@ const CreditPaymentSchema = BasePaymentSchema.extend({
 
 const CashPaymentSchema = BasePaymentSchema.extend({
   payment_method: z.literal("cash"),
+  invoice_id: z.string().min(1, "Invoice is required"),
   payment_proof_receipt: PaymentProofFileSchema,
 })
 

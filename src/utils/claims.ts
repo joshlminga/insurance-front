@@ -382,10 +382,50 @@ export type ClaimDetail = ClaimListRow & {
   documents: ClaimDocumentSlot[]
   /** BrokerSuite360 checklist stored in Acensure. Null on Acensure360 claims. */
   externalDocuments: ExternalClaimDocuments | null
+  /** Live BrokerSuite360 status from the last claim-detail sync. Null on Acensure360 claims. */
+  externalStatus: ExternalClaimStatus | null
   missingDocuments: MissingDocument[]
   history: ClaimHistoryItem[]
   emails: ClaimEmailLog[]
   banners: GateBanner[]
+}
+
+export type ExternalClaimWaitingOn = {
+  code: string | null
+  label: string | null
+}
+
+/** One BrokerSuite360 history event: received, acknowledged, status, or rejected. */
+export type ExternalClaimHistoryItem = {
+  event: string
+  label: string
+  date: string | null
+}
+
+/** BrokerSuite360 claim-detail status fields shown on the staff claim page. */
+export type ExternalClaimStatus = {
+  acknowledgementStatus: string
+  label: string | null
+  date: string | null
+  waitingOn: ExternalClaimWaitingOn | null
+  reviewSeconds: number | null
+  reviewComplete: boolean
+  rejectionReason: string | null
+  expectedTurnaroundDays: number | null
+  history: ExternalClaimHistoryItem[]
+}
+
+/** One row from GET claims/external/brokersuite360/claims?policy_number= */
+export type PolicyClaimRow = {
+  uuid: string | null
+  claimNumber: string | null
+  claimNo: string
+  claimType: string | null
+  acknowledgementStatus: string | null
+  statusLabel: string | null
+  waitingOnLabel: string | null
+  receivedAt: string | null
+  canOpen: boolean
 }
 
 export type ExternalClaimDocumentItem = {
@@ -1437,8 +1477,10 @@ export function normalizeClaimDetail(body: JsonBody | null | undefined): ClaimDe
   const handler = isRecord(record.handler) ? record.handler : null
   const claimant = isRecord(record.claimant) ? record.claimant : null
   const vehicle = isRecord(record.vehicle) ? record.vehicle : null
+  const externalStatus = readExternalStatus(record)
   return {
     ...row,
+    status_label: externalStatus?.label ?? row.status_label,
     registration_number: row.registration_number
       ?? pickString(vehicle, ['registration_number', 'registration'])
       ?? pickString(snapshot, ['registration_number', 'registration']),
@@ -1478,6 +1520,7 @@ export function normalizeClaimDetail(body: JsonBody | null | undefined): ClaimDe
     allowedNextStatuses: readStatusOptions(record.allowed_next_statuses ?? record.next_statuses),
     documents: readClaimDocuments(record),
     externalDocuments: readExternalDocuments(record.external_documents),
+    externalStatus,
     missingDocuments: readMissingDocuments(record.missing_documents),
     history: readHistory(record),
     emails: readEmailsFromRecord(record),
@@ -1661,6 +1704,87 @@ function readExternalDocuments(value: unknown): ExternalClaimDocuments | null {
     })).filter((item) => item.id > 0),
     upstreamPending: value.upstream_pending !== false,
   }
+}
+
+/** BrokerSuite360 review SLA: pending claims are flagged after 24 hours. */
+export const BS360_REVIEW_FLAG_SECONDS = 24 * 60 * 60
+
+/**
+ * Read BrokerSuite360 status from GET claims/{uuid}.
+ * The API sends `external_status`; this also accepts the raw claim payload if that object is missing.
+ */
+function readExternalStatus(record: Record<string, unknown>): ExternalClaimStatus | null {
+  const handledBy = pickString(record, ['handled_by'])
+  const raw = isRecord(record.external_status)
+    ? record.external_status
+    : (handledBy === 'brokersuite360' && isRecord(record.external_payload) ? record.external_payload : null)
+  if (!raw) return null
+
+  const nested = isRecord(raw.status) ? raw.status : null
+  const waitingRaw = nested && isRecord(nested.waiting_on)
+    ? nested.waiting_on
+    : (isRecord(raw.waiting_on) ? raw.waiting_on : null)
+  const historyRaw = Array.isArray(raw.history) ? raw.history.filter(isRecord) : []
+
+  return {
+    acknowledgementStatus: pickString(raw, ['acknowledgement_status']) ?? 'pending',
+    label: pickString(raw, ['label']) ?? pickString(nested, ['label']),
+    date: pickString(raw, ['date']) ?? pickString(nested, ['date']),
+    waitingOn: waitingRaw
+      ? {
+          code: pickString(waitingRaw, ['code']),
+          label: pickString(waitingRaw, ['label']),
+        }
+      : null,
+    reviewSeconds: pickNumber(raw, ['review_seconds']),
+    reviewComplete: pickBool(raw, ['review_complete']),
+    rejectionReason: pickString(raw, ['rejection_reason']),
+    expectedTurnaroundDays: pickNumber(raw, ['expected_turnaround_days']),
+    history: historyRaw.map((item) => ({
+      event: pickString(item, ['event']) ?? 'status',
+      label: pickString(item, ['label']) ?? 'Update',
+      date: pickString(item, ['date']),
+    })),
+  }
+}
+
+/** Format BrokerSuite360 wait time: 45s, 12 min, 3 h, 1 day. */
+export function formatReviewWait(seconds: number | null | undefined): string | null {
+  if (seconds == null || seconds < 0) return null
+  if (seconds < 60) return `${seconds}s`
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min`
+  if (seconds < BS360_REVIEW_FLAG_SECONDS) return `${Math.floor(seconds / 3600)} h`
+  const days = Math.floor(seconds / BS360_REVIEW_FLAG_SECONDS)
+  return days === 1 ? '1 day' : `${days} days`
+}
+
+/** True when a pending BrokerSuite360 claim has waited 24 hours or more. */
+export function isBrokerSuiteReviewOverdue(status: ExternalClaimStatus | null): boolean {
+  if (!status || status.acknowledgementStatus !== 'pending') return false
+  return (status.reviewSeconds ?? 0) >= BS360_REVIEW_FLAG_SECONDS
+}
+
+/**
+ * Policy claims from GET claims/external/brokersuite360/claims?policy_number=.
+ * Rows without a local uuid still show, but the clerk cannot open them.
+ */
+export function normalizePolicyClaims(body: JsonBody | null | undefined): PolicyClaimRow[] {
+  const { rows } = readPaginated<unknown>(body, ['claims'])
+  return rows.filter(isRecord).map((row) => {
+    const uuid = pickString(row, ['uuid'])
+    const waiting = isRecord(row.waiting_on) ? row.waiting_on : null
+    return {
+      uuid,
+      claimNumber: pickString(row, ['claim_number']),
+      claimNo: pickString(row, ['claim_no', 'external_claim_number']) ?? '',
+      claimType: pickString(row, ['claim_type']),
+      acknowledgementStatus: pickString(row, ['acknowledgement_status']),
+      statusLabel: pickString(row, ['status_label', 'external_status_label']),
+      waitingOnLabel: waiting ? pickString(waiting, ['label']) : pickString(row, ['waiting_on']),
+      receivedAt: pickString(row, ['received_at']),
+      canOpen: Boolean(uuid) && row.can_open !== false,
+    }
+  }).filter((row) => row.claimNo)
 }
 
 /**
@@ -1986,6 +2110,87 @@ export function claimProgress(status: string, history: ClaimHistoryItem[]): Clai
     hint: hints[index],
     state: index <= doneThrough ? 'done' : index === current ? 'current' : 'upcoming',
     at: index <= doneThrough || index === current ? firstReached(PROGRESS_STATUSES[index]) : null,
+  }))
+}
+
+/** Later BrokerSuite360 labels that mean a decision or close, not just acknowledgement. */
+const BS360_CLOSED_LABELS = ['closed', 'settled', 'paid', 'released']
+const BS360_DECISION_LABELS = ['approved', 'declined', 'not accepted', 'write-off', 'written off', 'write off', 'rejected']
+
+function labelIncludes(label: string | null, words: string[]): boolean {
+  if (!label) return false
+  const text = label.toLowerCase()
+  return words.some((word) => text.includes(word))
+}
+
+function historyDate(status: ExternalClaimStatus | null, event: string): string | null {
+  const match = status?.history.find((item) => item.event === event)
+  return match?.date ?? null
+}
+
+/**
+ * Four-step tracker for a BrokerSuite360 claim.
+ * Pending: step 1 done, step 2 waiting on the broker.
+ * Acknowledged: later labels move toward Decision / Closed.
+ * Rejected: Not Accepted.
+ */
+export function brokersuiteClaimProgress(status: ExternalClaimStatus | null): ClaimProgressStep[] {
+  const acknowledgement = status?.acknowledgementStatus ?? 'pending'
+  const label = status?.label ?? null
+  const waiting = status?.waitingOn?.label ?? 'Broker'
+  const waitText = formatReviewWait(status?.reviewSeconds)
+  const overdue = isBrokerSuiteReviewOverdue(status)
+  const receivedAt = historyDate(status, 'received') ?? status?.date ?? null
+  const acknowledgedAt = historyDate(status, 'acknowledged')
+  const rejectedAt = historyDate(status, 'rejected')
+
+  let doneThrough = 0
+  let current: number | null = 1
+  let titles = ['Notified & logged', 'Pending acknowledgement', 'Decision', 'Closed']
+  let hints = [
+    'Claim received',
+    waitText ? `Waiting on ${waiting} · ${waitText}` : `Waiting on ${waiting}`,
+    'Insurer outcome',
+    'Payment done',
+  ]
+
+  if (acknowledgement === 'rejected') {
+    doneThrough = 2
+    current = null
+    titles = ['Notified & logged', 'Submitted to insurer', 'Not Accepted', 'Closed']
+    hints = ['Claim received', 'Reviewed', status?.rejectionReason ?? 'Not accepted', '—']
+  } else if (acknowledgement === 'acknowledged') {
+    titles = ['Notified & logged', 'Submitted to insurer', 'Decision', 'Closed']
+    const waitingHint = `Waiting on ${waiting}`
+    if (labelIncludes(label, BS360_CLOSED_LABELS)) {
+      doneThrough = 3
+      current = null
+      titles[2] = label ?? 'Decision'
+      hints = ['Claim received', label ?? 'Acknowledged', 'Insurer outcome', label ?? 'Closed']
+    } else if (labelIncludes(label, BS360_DECISION_LABELS)) {
+      doneThrough = 2
+      current = 3
+      titles[2] = label ?? 'Decision'
+      hints = ['Claim received', 'Acknowledged', label ?? 'Insurer outcome', waitingHint]
+    } else {
+      doneThrough = 1
+      current = 2
+      titles[1] = label ?? 'Acknowledged'
+      hints = ['Claim received', label ?? 'Acknowledged', waitingHint, 'Payment done']
+    }
+  }
+
+  if (overdue && acknowledgement === 'pending') {
+    hints[1] = `${hints[1]} · Over 24 hours`
+  }
+
+  const times = [receivedAt, acknowledgedAt ?? (acknowledgement !== 'pending' ? status?.date ?? null : null), rejectedAt ?? (acknowledgement === 'rejected' ? status?.date ?? null : null), null]
+
+  return titles.map((title, index) => ({
+    title,
+    hint: hints[index],
+    state: index <= doneThrough ? 'done' : index === current ? 'current' : 'upcoming',
+    at: index <= doneThrough || index === current ? times[index] : null,
   }))
 }
 

@@ -43,6 +43,7 @@ import { usePesapalPaymentFlow } from '@/hooks/use-pesapal-payment-flow'
 import { usePaystackPaymentFlow } from '@/hooks/use-paystack-payment-flow'
 import { getPaymentActionWaitDetail } from '@/lib/action-wait'
 import { submitMotorCreditPayment } from '@/app/admin/credit/credit-payment'
+import { submitMotorCashPayment } from '@/app/payment/cash-payment'
 import { CreditPendingBanner } from '@/app/admin/credit/components/CreditPendingBanner'
 import { getPaymentStatusPath, storePaymentStatusSession } from '@/app/payment/payment-session'
 import type { AdminMotorStepProps } from '../admin-step-props'
@@ -122,6 +123,7 @@ export const AdminMotorPaymentOptions: React.FC<AdminMotorStepProps> = ({
         invoiceId?: string
     } | null>(null)
     const [isCreditSubmitting, setIsCreditSubmitting] = React.useState(false)
+    const [isCashSubmitting, setIsCashSubmitting] = React.useState(false)
     const [isPlanBreakdownUpdating, setIsPlanBreakdownUpdating] = React.useState(false)
 
     const {
@@ -320,6 +322,7 @@ export const AdminMotorPaymentOptions: React.FC<AdminMotorStepProps> = ({
         || isPesapalSubmitting
         || isPaystackSubmitting
         || isCreditSubmitting
+        || isCashSubmitting
 
     const selectedPaymentPlan = form.watch('payment_plans')
 
@@ -440,6 +443,33 @@ export const AdminMotorPaymentOptions: React.FC<AdminMotorStepProps> = ({
         if (usesPaystack(data)) {
             storePaymentStatusSession({ flow: 'admin', invoiceId: data.invoice_id })
             submitPaystack(data)
+            return
+        }
+
+        // Cash stays pending until Finance confirms. Do not jump to the receipt step.
+        if (data.payment_method === 'cash') {
+            if (!data.invoice_id) {
+                ShowToast.error('Invoice is missing. Please refresh and try again.')
+                return
+            }
+            if (!(data.payment_proof_receipt instanceof File)) {
+                ShowToast.error('Upload a receipt or proof of payment.')
+                return
+            }
+            setIsCashSubmitting(true)
+            storePaymentStatusSession({ flow: 'admin', invoiceId: data.invoice_id })
+            try {
+                await submitMotorCashPayment({
+                    invoiceId: data.invoice_id,
+                    proof: data.payment_proof_receipt,
+                })
+                ShowToast.success('Cash proof submitted. Waiting for Finance confirmation.')
+                navigate(`${getPaymentStatusPath('cash', 'pending')}?invoice_id=${encodeURIComponent(data.invoice_id)}`)
+            } catch (error) {
+                ShowToast.error(extractErrorMessage(error))
+            } finally {
+                setIsCashSubmitting(false)
+            }
             return
         }
 
@@ -812,7 +842,7 @@ export const AdminMotorPaymentOptions: React.FC<AdminMotorStepProps> = ({
                                     ? 'Updating plan...'
                                     : isPolicyDetailsLoading
                                     ? 'Loading details...'
-                                    : isPolling || isPesapalSubmitting || isPaystackSubmitting || isCreditSubmitting
+                                    : isPolling || isPesapalSubmitting || isPaystackSubmitting || isCreditSubmitting || isCashSubmitting
                                     ? 'Processing...'
                                     : 'Proceed To Payment'}
                             </Button>

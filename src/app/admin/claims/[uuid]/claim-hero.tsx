@@ -1,8 +1,10 @@
 import { cn } from '@/lib/utils'
 import {
+  brokersuiteClaimProgress,
   claimProgress,
   formatClaimDateTime,
   formatDayMonthYear,
+  isBrokerSuiteReviewOverdue,
   splitClaimNumber,
   tatBadgeLabel,
   type ClaimDetail,
@@ -79,6 +81,11 @@ type ClaimHeroProps = {
 export function ClaimHero({ claim, actions }: ClaimHeroProps) {
   const { prefix, sequence } = splitClaimNumber(claim.claim_number)
   const daysLeft = daysLeftText(claim.tatDaysRemaining)
+  // BrokerSuite360 owns the lifecycle, so the tracker follows that status instead of Acensure claim.status.
+  const steps = claim.handled_by === 'brokersuite360'
+    ? brokersuiteClaimProgress(claim.externalStatus)
+    : claimProgress(claim.status, claim.history)
+  const reviewOverdue = claim.handled_by === 'brokersuite360' && isBrokerSuiteReviewOverdue(claim.externalStatus)
 
   return (
     <ClaimHeroShell>
@@ -97,6 +104,11 @@ export function ClaimHero({ claim, actions }: ClaimHeroProps) {
                 <span className="size-1.5 rounded-full bg-red-400" />
                 {claim.status_label}
               </span>
+              {reviewOverdue && (
+                <span className={cn(chipClass, 'border-amber-400/40 bg-amber-500/10 text-amber-200')}>
+                  Over 24 hours waiting
+                </span>
+              )}
               {claim.tat_badge && (
                 <span className={cn(chipClass, tatChipTone[claim.tat_badge])}>
                   {tatBadgeLabel(claim.tat_badge)}
@@ -114,7 +126,8 @@ export function ClaimHero({ claim, actions }: ClaimHeroProps) {
           <div className="flex flex-wrap gap-2">{actions}</div>
         </div>
 
-        <Tracker steps={claimProgress(claim.status, claim.history)} />
+        {/* Four-step tracker. BrokerSuite360 claims pass brokersuiteClaimProgress(); others use claimProgress(). */}
+        <Tracker steps={steps} />
       </div>
     </ClaimHeroShell>
   )
