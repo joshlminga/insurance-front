@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { FINANCE_REPORTS_ORG_STORAGE_KEY } from '@/app/admin/finance/finance-reports-org'
+import { useFinanceManualSync } from '@/app/admin/finance/use-finance-manual-sync'
 import { persistAdminMotorIssueCoverFromInvoice } from '@/app/admin/quotations/motor/admin-motor-session'
 import { MOTOR_PURCHASE_URLS } from '@/app/customer/motor/motor-purchase-query'
 import { useBypassOrgLocation } from '@/auth/use-bypass-org-location'
@@ -134,6 +135,13 @@ const MotorInvoiceReportTab = () => {
     },
   })
 
+  // Super Admin only: POST finance/invoices/{id}/sync (same org header as this list).
+  const financeSync = useFinanceManualSync({
+    kind: 'invoice',
+    refetch,
+    orgContextHeaders,
+  })
+
   const ActionsHandlerMapping: SingleActionsHandler<any>[] = [
     {
       label: 'View Online',
@@ -208,6 +216,7 @@ const MotorInvoiceReportTab = () => {
         return status === 'paid'
       },
     },
+    ...financeSync.actions,
   ]
 
   return (
@@ -250,7 +259,8 @@ const MotorInvoiceReportTab = () => {
                 (refreshIssuingMutation.isPending &&
                   String(refreshIssuingMutation.variables?.invoiceId) === String(row?.id)) ||
                 (retryIssuingMutation.isPending &&
-                  String(retryIssuingMutation.variables?.invoiceId) === String(row?.id)),
+                  String(retryIssuingMutation.variables?.invoiceId) === String(row?.id)) ||
+                financeSync.isRowLoading(row),
             }),
           ]}
           OtherTools={SearchTools}

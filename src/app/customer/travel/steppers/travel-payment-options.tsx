@@ -7,6 +7,9 @@
 import { CreditPendingBanner } from '@/app/admin/credit/components/CreditPendingBanner'
 import { CreditScheduleStatusPanel } from '@/app/admin/credit/components/CreditScheduleStatusPanel'
 import { submitMotorCreditPayment } from '@/app/admin/credit/credit-payment'
+import { resolveCreditCheckoutGate, type CreditPayerSnapshot } from '@/app/admin/credit/credit-payer'
+import { CreditPayerHandoffDialog } from '@/app/admin/credit/components/CreditPayerHandoffDialog'
+import { UseAuth } from '@/stores/auth-store'
 import {
   storePaymentStatusSession,
   type PaymentStatusFlow,
@@ -98,6 +101,14 @@ export const TravelPaymentOptionsPage: React.FC<
     invoiceId?: string
   } | null>(null)
   const [isCreditSubmitting, setIsCreditSubmitting] = React.useState(false)
+  const { user } = UseAuth()
+  const currentUserId =
+    user?.id != null && Number(user.id) > 0 ? Number(user.id) : null
+  const [creditHandoff, setCreditHandoff] = React.useState<{
+    invoiceId: string
+    acknowledged: boolean
+    snapshot: CreditPayerSnapshot
+  } | null>(null)
 
   const {
     pollMode,
@@ -250,6 +261,31 @@ export const TravelPaymentOptionsPage: React.FC<
     },
   })
 
+  const payCreditInvoice = async (invoiceId: string, acknowledged: boolean) => {
+    const result = await submitMotorCreditPayment(invoiceId, {
+      credit_acknowledged: acknowledged,
+    })
+    if (result.kind === 'pending_approval') {
+      const pendingInvoiceId = String(result.invoiceId ?? invoiceId)
+      setCreditPending({
+        message: result.message,
+        creditTransactionId: result.creditTransactionId,
+        invoiceId: pendingInvoiceId,
+      })
+      ShowToast.success(result.message)
+      navigate(
+        `${EROUTES.PAYMENT_CREDIT_PENDING}?invoice_id=${encodeURIComponent(pendingInvoiceId)}`,
+      )
+      return
+    }
+    if (result.kind === 'validation_error') {
+      ShowToast.error(result.message)
+      return
+    }
+    ShowToast.success(result.message || 'Credit payment submitted successfully')
+    navigate(EROUTES.PAYMENT_CREDIT_SUCCESS)
+  }
+
   const onSubmit = async (data: PaymentFormInput) => {
     if (usesPesapal(data)) {
       submitPesapal(data)
@@ -265,28 +301,20 @@ export const TravelPaymentOptionsPage: React.FC<
       setIsCreditSubmitting(true)
       storePaymentStatusSession({ flow: paymentStatusFlow, invoiceId: data.invoice_id })
       try {
-        const result = await submitMotorCreditPayment(data.invoice_id, {
-          credit_acknowledged: data.credit_acknowledged,
-        })
-        if (result.kind === 'pending_approval') {
-          const invoiceId = String(result.invoiceId ?? data.invoice_id)
-          setCreditPending({
-            message: result.message,
-            creditTransactionId: result.creditTransactionId,
-            invoiceId,
+        const gate = await resolveCreditCheckoutGate(data.invoice_id)
+        if (gate.kind === 'handoff') {
+          setCreditHandoff({
+            invoiceId: data.invoice_id,
+            acknowledged: Boolean(data.credit_acknowledged),
+            snapshot: gate.snapshot,
           })
-          ShowToast.success(result.message)
-          navigate(
-            `${EROUTES.PAYMENT_CREDIT_PENDING}?invoice_id=${encodeURIComponent(invoiceId)}`,
-          )
           return
         }
-        if (result.kind === 'validation_error') {
-          ShowToast.error(result.message)
+        if (gate.kind === 'blocked') {
+          ShowToast.error(gate.message)
           return
         }
-        ShowToast.success(result.message || 'Credit payment submitted successfully')
-        navigate(EROUTES.PAYMENT_CREDIT_SUCCESS)
+        await payCreditInvoice(data.invoice_id, Boolean(data.credit_acknowledged))
       } catch (error) {
         ShowToast.error(extractErrorMessage(error))
         navigate(EROUTES.PAYMENT_CREDIT_FAILED)
@@ -504,6 +532,30 @@ export const TravelPaymentOptionsPage: React.FC<
           />
         )}
       </CustomDialogComponent>
+      <CreditPayerHandoffDialog
+        open={creditHandoff != null}
+        invoiceId={creditHandoff?.invoiceId ?? ''}
+        snapshot={creditHandoff?.snapshot ?? null}
+        currentUserId={currentUserId}
+        onOpenChange={(open) => {
+          if (!open) setCreditHandoff(null)
+        }}
+        onPaySelf={async () => {
+          if (!creditHandoff) return
+          setIsCreditSubmitting(true)
+          try {
+            await payCreditInvoice(
+              creditHandoff.invoiceId,
+              creditHandoff.acknowledged
+            )
+          } catch (error) {
+            ShowToast.error(extractErrorMessage(error))
+            navigate(EROUTES.PAYMENT_CREDIT_FAILED)
+          } finally {
+            setIsCreditSubmitting(false)
+          }
+        }}
+      />
     </>
   )
 }

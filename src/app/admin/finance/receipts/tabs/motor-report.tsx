@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { FINANCE_REPORTS_ORG_STORAGE_KEY } from '@/app/admin/finance/finance-reports-org'
+import { useFinanceManualSync } from '@/app/admin/finance/use-finance-manual-sync'
 import { useBypassOrgLocation } from '@/auth/use-bypass-org-location'
 import { BypassOrgLocationPicker, EmptyState } from '@/components/shared'
 import { Card } from '@/components/ui/card'
@@ -43,7 +44,7 @@ const MotorReceiptReportTab = () => {
 
   // Org-location list (all receipts for current branch) — not the customer payment-history endpoint.
   // Super Admin must pick organization_location_id (sent as X-Organization-Location-Id).
-  const { data, isLoading, isError } = UseApiQuery<SubmitResponse>({
+  const { data, isLoading, isError, refetch } = UseApiQuery<SubmitResponse>({
     url: 'reports/motor/receipts',
     queryKey: ['reports/motor/receipts', listParams, selectedLocationId || null],
     params: listParams,
@@ -56,6 +57,13 @@ const MotorReceiptReportTab = () => {
     'Receipt'
   )
 
+  // Super Admin only: POST finance/receipts/{id}/sync (same org header as this list).
+  const financeSync = useFinanceManualSync({
+    kind: 'receipt',
+    refetch,
+    orgContextHeaders,
+  })
+
   const ActionsHandlerMapping: SingleActionsHandler<any>[] = [
     {
       label: 'View Online',
@@ -67,6 +75,7 @@ const MotorReceiptReportTab = () => {
         receiptViewMutation.mutate(String(row.invoice_id))
       },
     },
+    ...financeSync.actions,
   ]
 
   return (
@@ -99,7 +108,13 @@ const MotorReceiptReportTab = () => {
             placeholder: 'Search receipt, invoice, registration…',
             includeFilter: true,
           }}
-          columns={[...MotorReceiptReportColumns, ActionColumn({ ActionsHandlerMapping })]}
+          columns={[
+            ...MotorReceiptReportColumns,
+            ActionColumn({
+              ActionsHandlerMapping,
+              isRowLoading: (row) => financeSync.isRowLoading(row),
+            }),
+          ]}
           OtherTools={SearchTools}
           data={data?.data ?? []}
           pageCount={data?.pagination?.last_page ?? filter.page}

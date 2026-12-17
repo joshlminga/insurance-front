@@ -10,6 +10,7 @@
  *   Main table = purchases (search quote code).
  *   Preview → dialog with aggregated funds. Print → one print window.
  */
+import { useFinanceManualSync } from '@/app/admin/finance/use-finance-manual-sync'
 import {
   BuildFinanceTransactionsParams,
   FINANCE_TRANSACTIONS_URL,
@@ -63,7 +64,7 @@ export function FinanceLedgerListTab({ view, title }: LedgerListTabProps) {
     }>()
 
   // List only (no invoice_id / purchase_id) — summaries for the main table
-  const { data, isLoading, isError } = UseApiQuery<SubmitResponse>({
+  const { data, isLoading, isError, refetch } = UseApiQuery<SubmitResponse>({
     url: FINANCE_TRANSACTIONS_URL,
     params: BuildFinanceTransactionsParams({
       view,
@@ -71,6 +72,14 @@ export function FinanceLedgerListTab({ view, title }: LedgerListTabProps) {
       pageSize: filter.pageSize,
       term: filter.term,
     }),
+  })
+
+  // Super Admin only. Transactions list has no bypass org picker; still call the sync URL.
+  // Per Invoice → finance/invoices/{invoiceId}/sync
+  // Per Purchase → finance/purchases/{purchaseId}/sync
+  const financeSync = useFinanceManualSync({
+    kind: view === 'invoice' ? 'invoice-transaction' : 'purchase-transaction',
+    refetch,
   })
 
   const rows = data?.data ?? []
@@ -129,6 +138,7 @@ export function FinanceLedgerListTab({ view, title }: LedgerListTabProps) {
       label: 'Print',
       onSelect: printInvoice,
     },
+    ...financeSync.actions,
   ]
 
   const purchaseActions: SingleActionsHandler<FinanceTransactionPurchaseRow>[] =
@@ -141,17 +151,24 @@ export function FinanceLedgerListTab({ view, title }: LedgerListTabProps) {
         label: 'Print',
         onSelect: printPurchase,
       },
+      ...financeSync.actions,
     ]
 
   const columns =
     view === 'invoice'
       ? [
           ...FinanceTransactionInvoiceColumns,
-          ActionColumn({ ActionsHandlerMapping: invoiceActions }),
+          ActionColumn({
+            ActionsHandlerMapping: invoiceActions,
+            isRowLoading: (row) => financeSync.isRowLoading(row),
+          }),
         ]
       : [
           ...FinanceTransactionPurchaseColumns,
-          ActionColumn({ ActionsHandlerMapping: purchaseActions }),
+          ActionColumn({
+            ActionsHandlerMapping: purchaseActions,
+            isRowLoading: (row) => financeSync.isRowLoading(row),
+          }),
         ]
 
   const searchPlaceholder =

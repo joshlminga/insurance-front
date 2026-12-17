@@ -43,8 +43,11 @@ import { usePesapalPaymentFlow } from '@/hooks/use-pesapal-payment-flow'
 import { usePaystackPaymentFlow } from '@/hooks/use-paystack-payment-flow'
 import { getPaymentActionWaitDetail } from '@/lib/action-wait'
 import { submitMotorCreditPayment } from '@/app/admin/credit/credit-payment'
+import { resolveCreditCheckoutGate, type CreditPayerSnapshot } from '@/app/admin/credit/credit-payer'
+import { CreditPayerHandoffDialog } from '@/app/admin/credit/components/CreditPayerHandoffDialog'
 import { submitMotorCashPayment } from '@/app/payment/cash-payment'
 import { CreditPendingBanner } from '@/app/admin/credit/components/CreditPendingBanner'
+import { UseAuth } from '@/stores/auth-store'
 import { getPaymentStatusPath, storePaymentStatusSession } from '@/app/payment/payment-session'
 import type { AdminMotorStepProps } from '../admin-step-props'
 import {
@@ -123,6 +126,14 @@ export const AdminMotorPaymentOptions: React.FC<AdminMotorStepProps> = ({
         invoiceId?: string
     } | null>(null)
     const [isCreditSubmitting, setIsCreditSubmitting] = React.useState(false)
+    const { user } = UseAuth()
+    const currentUserId =
+        user?.id != null && Number(user.id) > 0 ? Number(user.id) : null
+    const [creditHandoff, setCreditHandoff] = React.useState<{
+        invoiceId: string
+        acknowledged: boolean
+        snapshot: CreditPayerSnapshot
+    } | null>(null)
     const [isCashSubmitting, setIsCashSubmitting] = React.useState(false)
     const [isPlanBreakdownUpdating, setIsPlanBreakdownUpdating] = React.useState(false)
 
@@ -395,6 +406,29 @@ export const AdminMotorPaymentOptions: React.FC<AdminMotorStepProps> = ({
         },
     })
 
+    const payCreditInvoice = async (invoiceId: string, acknowledged: boolean) => {
+        const result = await submitMotorCreditPayment(invoiceId, {
+            credit_acknowledged: acknowledged,
+        })
+        if (result.kind === 'pending_approval') {
+            const pendingInvoiceId = String(result.invoiceId ?? invoiceId)
+            setCreditPending({
+                message: result.message,
+                creditTransactionId: result.creditTransactionId,
+                invoiceId: pendingInvoiceId,
+            })
+            ShowToast.success(result.message)
+            navigate(`${getPaymentStatusPath('credit', 'pending')}?invoice_id=${encodeURIComponent(pendingInvoiceId)}`)
+            return
+        }
+        if (result.kind === 'validation_error') {
+            ShowToast.error(result.message)
+            return
+        }
+        ShowToast.success(result.message || 'Credit payment submitted successfully')
+        navigate(getPaymentStatusPath('credit', 'success'))
+    }
+
     // Actual payment after user confirms policy details in the dialog.
     const onSubmit = async (data: PaymentFormInput) => {
         if (usesPesapal(data)) {
@@ -411,26 +445,20 @@ export const AdminMotorPaymentOptions: React.FC<AdminMotorStepProps> = ({
             setIsCreditSubmitting(true)
             storePaymentStatusSession({ flow: 'admin', invoiceId: data.invoice_id })
             try {
-                const result = await submitMotorCreditPayment(data.invoice_id, {
-                    credit_acknowledged: data.credit_acknowledged,
-                })
-                if (result.kind === 'pending_approval') {
-                    const invoiceId = String(result.invoiceId ?? data.invoice_id)
-                    setCreditPending({
-                        message: result.message,
-                        creditTransactionId: result.creditTransactionId,
-                        invoiceId,
+                const gate = await resolveCreditCheckoutGate(data.invoice_id)
+                if (gate.kind === 'handoff') {
+                    setCreditHandoff({
+                        invoiceId: data.invoice_id,
+                        acknowledged: Boolean(data.credit_acknowledged),
+                        snapshot: gate.snapshot,
                     })
-                    ShowToast.success(result.message)
-                    navigate(`${getPaymentStatusPath('credit', 'pending')}?invoice_id=${encodeURIComponent(invoiceId)}`)
                     return
                 }
-                if (result.kind === 'validation_error') {
-                    ShowToast.error(result.message)
+                if (gate.kind === 'blocked') {
+                    ShowToast.error(gate.message)
                     return
                 }
-                ShowToast.success(result.message || 'Credit payment submitted successfully')
-                navigate(getPaymentStatusPath('credit', 'success'))
+                await payCreditInvoice(data.invoice_id, Boolean(data.credit_acknowledged))
             } catch (error) {
                 ShowToast.error(extractErrorMessage(error))
                 navigate(getPaymentStatusPath('credit', 'failed'))
@@ -877,6 +905,31 @@ export const AdminMotorPaymentOptions: React.FC<AdminMotorStepProps> = ({
                     />
                 )}
             </CustomDialogComponent>
+
+            <CreditPayerHandoffDialog
+                open={creditHandoff != null}
+                invoiceId={creditHandoff?.invoiceId ?? ''}
+                snapshot={creditHandoff?.snapshot ?? null}
+                currentUserId={currentUserId}
+                onOpenChange={(open) => {
+                    if (!open) setCreditHandoff(null)
+                }}
+                onPaySelf={async () => {
+                    if (!creditHandoff) return
+                    setIsCreditSubmitting(true)
+                    try {
+                        await payCreditInvoice(
+                            creditHandoff.invoiceId,
+                            creditHandoff.acknowledged
+                        )
+                    } catch (error) {
+                        ShowToast.error(extractErrorMessage(error))
+                        navigate(getPaymentStatusPath('credit', 'failed'))
+                    } finally {
+                        setIsCreditSubmitting(false)
+                    }
+                }}
+            />
 
         </>
     )
