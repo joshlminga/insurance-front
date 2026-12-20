@@ -40,6 +40,7 @@ import {
   toProfilePasswordPayload,
 } from "./profile-api"
 import { cn } from "@/lib/utils"
+import { ProfileKycCard } from "./profile-kyc-card"
 
 type ProfilePasswordPayload = ReturnType<typeof toProfilePasswordPayload>
 
@@ -281,6 +282,8 @@ export function AccountProfilePage() {
             </form>
           </CardContent>
         </Card>
+
+        <ProfileKycCard />
 
         <Card className="shadow-none">
           <CardHeader className="pb-3">

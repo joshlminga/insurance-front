@@ -34,9 +34,10 @@ import {
 } from '@/utils/constatnts'
 import { extractErrorMessage } from '@/utils/helpers'
 import { ShowToast } from '@/utils/utils'
+import { fetchCustomerKycPrefill, type CustomerKycPrefill } from '@/app/admin/finance/finance-customer'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ArrowLeftCircle, ArrowRightCircle } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 
 type VehicleDetails = Record<string, unknown>
@@ -187,6 +188,34 @@ export const KycInfo: React.FC<CustomerVerificationDetailsProps> = ({ goToPrevSt
         },
     })
 
+    // Saved customer KYC (profile): prefill PIN / ID and, at Acentria Finance locations, lock them until "Change".
+    const [kycPrefill, setKycPrefill] = useState<CustomerKycPrefill | null>(null)
+    const [changeIdentity, setChangeIdentity] = useState(false)
+    useEffect(() => {
+        if (!purchaseSessionId) return
+        let cancelled = false
+        fetchCustomerKycPrefill(purchaseSessionId, true)
+            .then((prefill) => {
+                if (cancelled) return
+                setKycPrefill(prefill)
+                const profile = prefill.profile
+                if (!profile) return
+                const fill = (name: 'tax_pin' | 'id_type' | 'id_number', value: string | null) => {
+                    if (value && !form.getValues(name)) form.setValue(name, value)
+                }
+                fill('tax_pin', profile.tax_pin)
+                fill('id_type', profile.id_type)
+                fill('id_number', profile.id_number)
+            })
+            .catch(() => undefined)
+        return () => {
+            cancelled = true
+        }
+    }, [purchaseSessionId, form])
+    const identityLocked = Boolean(kycPrefill?.locked && kycPrefill.profile) && !changeIdentity
+    const hasSavedTaxCertificate = Boolean(kycPrefill?.profile?.tax_pin_certificate)
+    const hasSavedIdCertificate = Boolean(kycPrefill?.profile?.id_certificate)
+
     const isCompanyOwned = vehicleOwnership === COMPANY_OWNED
     const generalDetailsTitle = isCompanyOwned ? "Company Info" : "Personal Info"
     const fileFields = new Set(["logbook", "tax_certificate", "id_document", "coi_certificate"])
@@ -228,6 +257,7 @@ export const KycInfo: React.FC<CustomerVerificationDetailsProps> = ({ goToPrevSt
                 formData.append(key, String(value))
             }
         })
+        if (changeIdentity) formData.append("change_identity", "1")
         submitMutation.mutate(formData)
     }
 
@@ -409,6 +439,7 @@ export const KycInfo: React.FC<CustomerVerificationDetailsProps> = ({ goToPrevSt
                                         placeholder="Select ID Type"
                                         options={IDTYPES}
                                         required
+                                        disabled={identityLocked}
                                     />
                                     <ReuseableInput
                                         className="w-full h-10 rounded-[5px] border border-[#ADABAB]"
@@ -417,6 +448,7 @@ export const KycInfo: React.FC<CustomerVerificationDetailsProps> = ({ goToPrevSt
                                         placeholder='Enter passport or ID number'
                                         label="Passport/ID Number"
                                         required
+                                        disabled={identityLocked}
                                     />
                                     <ReuseableInput
                                         className="w-full h-10 rounded-[5px] border border-[#ADABAB]"
@@ -442,8 +474,32 @@ export const KycInfo: React.FC<CustomerVerificationDetailsProps> = ({ goToPrevSt
                                 label="Tax PIN (KRA PIN)"
                                 required
                                 placeholder="e.g. A020828302W"
+                                disabled={identityLocked}
                             />
                         </div>
+                        {kycPrefill?.locked && kycPrefill.profile ? (
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                                <span>
+                                    {changeIdentity
+                                        ? "Recording a new KRA PIN / ID for this customer."
+                                        : "KRA PIN and ID come from this customer's saved profile."}
+                                </span>
+                                <Button
+                                    type="button"
+                                    className="h-7 rounded-full border border-[#C20C0C] bg-transparent px-3 text-xs text-[#C20C0C] hover:bg-[#C20C0C]/10"
+                                    onClick={() => {
+                                        if (changeIdentity && kycPrefill?.profile) {
+                                            // Back to the saved identity: restore the profile values.
+                                            form.setValue("tax_pin", kycPrefill.profile.tax_pin ?? "")
+                                            form.setValue("id_type", kycPrefill.profile.id_type ?? "")
+                                            form.setValue("id_number", kycPrefill.profile.id_number ?? "")
+                                        }
+                                        setChangeIdentity((current) => !current)
+                                    }}>
+                                    {changeIdentity ? "Keep saved identity" : "Change"}
+                                </Button>
+                            </div>
+                        ) : null}
                     </div>
 
                     <div className="rounded-2xl border border-[#ADABAB]/35 bg-white/95 p-3 sm:p-5">
@@ -484,8 +540,8 @@ export const KycInfo: React.FC<CustomerVerificationDetailsProps> = ({ goToPrevSt
                                     type='file'
                                     name="id_document"
                                     accept=".pdf,.jpg,.jpeg,.png"
-                                    label="Attach ID/Passport"
-                                    required
+                                    label={hasSavedIdCertificate ? "Attach ID/Passport (saved copy on file)" : "Attach ID/Passport"}
+                                    required={!hasSavedIdCertificate}
                                 />
                             )}
                             <ReuseableInput
@@ -503,8 +559,8 @@ export const KycInfo: React.FC<CustomerVerificationDetailsProps> = ({ goToPrevSt
                                 type='file'
                                 accept=".pdf,.jpg,.jpeg,.png"
                                 name="tax_certificate"
-                                label="Attach Tax Certificate"
-                                required
+                                label={hasSavedTaxCertificate ? "Attach Tax Certificate (saved copy on file)" : "Attach Tax Certificate"}
+                                required={!hasSavedTaxCertificate}
                             />
                         </div>
                     </div>

@@ -374,6 +374,7 @@ export const adminNavConfig: NavItem[] = [
     icon: Banknote,
     modules: [
       MODULES.FINANCE_PARAMETER,
+      MODULES.FINANCE_SETTINGS,
       MODULES.INVOICE,
       MODULES.REPORT_MOTOR_INVOICE,
       MODULES.REPORT_MOTOR_RECEIPT,
@@ -384,6 +385,12 @@ export const adminNavConfig: NavItem[] = [
         url: EROUTES.FINANCE_PARAMETERS,
         module: MODULES.FINANCE_PARAMETER,
         permission: 'finance-parameter.menu',
+      },
+      {
+        title: 'Settings',
+        url: EROUTES.FINANCE_SETTINGS,
+        module: MODULES.FINANCE_SETTINGS,
+        permission: 'finance-settings.menu',
       },
       {
         title: 'Invoices',

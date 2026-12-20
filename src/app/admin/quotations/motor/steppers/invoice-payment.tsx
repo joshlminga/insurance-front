@@ -2,6 +2,12 @@
 import { CardFooter } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DmvicValidationOverrideDialog } from '@/components/shared'
+import { FinanceCustomerConfirmDialog } from '@/app/admin/finance/components/FinanceCustomerConfirmDialog'
+import {
+    fetchFinanceCustomerStatus,
+    isFinanceCustomerRequiredError,
+    needsFinanceCustomerConfirmation,
+} from '@/app/admin/finance/finance-customer'
 import { Button, ReusableSelect, ReuseableInput } from '@/dev/core'
 import {
     MOTOR_PURCHASE_URLS,
@@ -94,6 +100,7 @@ export const AdminMotorInvoicePayment: React.FC<AdminMotorStepProps> = ({
     const [pendingOverridePayload, setPendingOverridePayload] =
         useState<InvoicePaymentFormValues | null>(null)
     const [isPreflightPending, setIsPreflightPending] = useState(false)
+    const [financeCustomerDialogOpen, setFinanceCustomerDialogOpen] = useState(false)
 
     const form = useForm<InvoicePaymentFormValues>({
         resolver: zodResolver(InvoicePaymentSchema),
@@ -196,6 +203,11 @@ export const AdminMotorInvoicePayment: React.FC<AdminMotorStepProps> = ({
                 ShowToast.success(data.message || "Submitted successfully!")
             },
             onError: (error: any) => {
+                // Acentria Finance self-quote: ask who the Finance customer is, then retry the same payload.
+                if (isFinanceCustomerRequiredError(error)) {
+                    setFinanceCustomerDialogOpen(true)
+                    return
+                }
                 const override = getDmvicValidationOverrideError(error)
                 if (override) {
                     setOverrideMessages(override.messages)
@@ -278,8 +290,18 @@ export const AdminMotorInvoicePayment: React.FC<AdminMotorStepProps> = ({
                 return
             }
 
-            // 2) Invoice submit → server Type A/C validate
             setPendingOverridePayload(payload)
+
+            // 2) Acentria Finance self-quote: confirm the Finance customer before invoices exist
+            if (purchaseSessionId) {
+                const financeStatus = await fetchFinanceCustomerStatus(purchaseSessionId).catch(() => null)
+                if (needsFinanceCustomerConfirmation(financeStatus)) {
+                    setFinanceCustomerDialogOpen(true)
+                    return
+                }
+            }
+
+            // 3) Invoice submit → server Type A/C validate
             submitMutation.mutate(payload)
         } catch (error: any) {
             const message = extractErrorMessage(error)
@@ -469,6 +491,23 @@ export const AdminMotorInvoicePayment: React.FC<AdminMotorStepProps> = ({
                     </Button>
                 </CardFooter>
             </form>
+
+            {purchaseSessionId ? (
+                <FinanceCustomerConfirmDialog
+                    open={financeCustomerDialogOpen}
+                    purchaseId={purchaseSessionId}
+                    payer={{
+                        name: form.getValues('name') ?? '',
+                        email: form.getValues('email') ?? '',
+                        phone: form.getValues('phone') ?? '',
+                    }}
+                    onOpenChange={setFinanceCustomerDialogOpen}
+                    onConfirmed={() => {
+                        setFinanceCustomerDialogOpen(false)
+                        submitMutation.mutate(pendingOverridePayload ?? buildPayload(form.getValues()))
+                    }}
+                />
+            ) : null}
 
             <DmvicValidationOverrideDialog
                 open={overrideDialogOpen}

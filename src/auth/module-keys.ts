@@ -8,6 +8,7 @@ export const MODULES = {
 
   // Finance screens (API catalog — not the old phantom finance-module key)
   FINANCE_PARAMETER: 'finance-parameter',
+  FINANCE_SETTINGS: 'finance-settings',
   INVOICE: 'invoice',
 
   // Admin claims. Must match the API RBAC module key.

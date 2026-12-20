@@ -262,6 +262,7 @@ const ReceiptReportsMotorPage = lazy(() =>
   }))
 )
 const FinanceParametersIndexPage = lazy(() => import("./app/admin/finance/parameters"))
+const FinanceSettingsPage = lazy(() => import("./app/admin/finance/settings/page"))
 const ClaimsDashboardPage = lazy(() => import("./app/admin/claims/dashboard/page").then(m => ({ default: m.ClaimsDashboardPage })))
 const ClaimsMotorPage = lazy(() => import("./app/admin/claims/page").then(m => ({ default: m.ClaimsMotorPage })))
 const ClaimsListPage = lazy(() => import("./app/admin/claims/list/page").then(m => ({ default: m.ClaimsListPage })))
@@ -1276,6 +1277,18 @@ export const router = createBrowserRouter([
                 module={MODULES.FINANCE_PARAMETER}
                 permission="finance-parameter.menu">
                   <FinanceParametersIndexPage />
+                </AdminModulePage>
+              </S>
+            ),
+          },
+          {
+            path: "finance/settings",
+            element: (
+              <S>
+                <AdminModulePage
+                module={MODULES.FINANCE_SETTINGS}
+                permission="finance-settings.menu">
+                  <FinanceSettingsPage />
                 </AdminModulePage>
               </S>
             ),

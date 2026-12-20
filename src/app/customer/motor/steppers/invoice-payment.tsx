@@ -2,6 +2,8 @@
 import { CardFooter } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DmvicValidationOverrideDialog } from '@/components/shared'
+import { FinanceCustomerConfirmDialog } from '@/app/admin/finance/components/FinanceCustomerConfirmDialog'
+import { isFinanceCustomerRequiredError } from '@/app/admin/finance/finance-customer'
 import { Button, ReuseableInput } from '@/dev/core'
 import {
     MOTOR_PURCHASE_URLS,
@@ -57,6 +59,7 @@ export const InvoicePayment: React.FC<CustomerVerificationDetailsProps> = ({ goT
         useState<InvoicePaymentFormValues | null>(null)
     // Separate loading flag so preflight + invoice submit don't stack confusing spinners
     const [isPreflightPending, setIsPreflightPending] = useState(false)
+    const [financeCustomerDialogOpen, setFinanceCustomerDialogOpen] = useState(false)
 
     const form = useForm<InvoicePaymentFormValues>({
         resolver: zodResolver(InvoicePaymentSchema),
@@ -116,6 +119,11 @@ export const InvoicePayment: React.FC<CustomerVerificationDetailsProps> = ({ goT
                 ShowToast.success(data.message || "Submitted successfully!")
             },
             onError: (error: any) => {
+                // Acentria Finance self-quote: confirm the Finance customer, then retry the same payload.
+                if (isFinanceCustomerRequiredError(error)) {
+                    setFinanceCustomerDialogOpen(true)
+                    return
+                }
                 const override = getDmvicValidationOverrideError(error)
                 if (override) {
                     setOverrideMessages(override.messages)
@@ -307,6 +315,23 @@ export const InvoicePayment: React.FC<CustomerVerificationDetailsProps> = ({ goT
                     </Button>
                 </CardFooter>
             </form>
+
+            {purchaseSessionId ? (
+                <FinanceCustomerConfirmDialog
+                    open={financeCustomerDialogOpen}
+                    purchaseId={purchaseSessionId}
+                    payer={{
+                        name: form.getValues('name') ?? '',
+                        email: form.getValues('email') ?? '',
+                        phone: form.getValues('phone') ?? '',
+                    }}
+                    onOpenChange={setFinanceCustomerDialogOpen}
+                    onConfirmed={() => {
+                        setFinanceCustomerDialogOpen(false)
+                        submitMutation.mutate(pendingOverridePayload ?? buildPayload(form.getValues()))
+                    }}
+                />
+            ) : null}
 
             <DmvicValidationOverrideDialog
                 open={overrideDialogOpen}
