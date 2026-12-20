@@ -54,6 +54,8 @@ export const AdminTravelInvoicePayment: React.FC<AdminTravelStepProps> = ({
   >({
     url: `purchase/travel/${purchaseSessionId}/invoice`,
     method: EMETHODS.POST,
+    // Summary cached before this POST holds no (or superseded) invoice rows; drop it so payment refetches.
+    invalidateQueries: [`purchase/travel/${purchaseSessionId}/summary`],
     mutationOptions: {
       onSuccess: (data) => {
         goToNextStep?.()

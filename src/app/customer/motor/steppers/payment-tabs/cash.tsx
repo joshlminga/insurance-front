@@ -88,7 +88,7 @@ export const CashTabPage: React.FC = () => {
         url: BANK_PAYMENT_DETAILS_URL,
         params: purchaseSessionId ? { purchase_session_id: purchaseSessionId } : undefined,
         queryOptions: {
-            // Bank details do not depend on a purchase session, so load them as soon as the cash tab opens.
+            // Bank details are saved per organization location; the purchase id tells the API which location applies.
             enabled: BANK_PAYMENT_DETAILS_API_ENABLED,
             retry: 1,
         },

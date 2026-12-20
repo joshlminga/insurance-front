@@ -9,16 +9,23 @@ import { Building2, CheckCircle2, Landmark, PlugZap } from 'lucide-react'
 import { useState } from 'react'
 import {
   buildFinanceHandlerPayload,
+  describeMissingField,
+  FINANCE_GROUPS,
   FINANCE_SETTINGS_API,
   normalizeFinanceHandlerSettings,
+  type FinanceGroupDef,
+  type FinanceGroupKey,
   type FinanceHandledBy,
   type FinanceHandlerPayload,
   type FinanceHandlerSettings,
+  type FinanceProfile,
 } from '../finance-settings'
 
 /**
  * "Finance Handled By": keep Finance inside Acensure, or sync this location's invoices, receipts
- * and partners to its own Acentria Finance instance. The API key is stored encrypted server-side.
+ * and partners to its own Acentria Finance instance. Everything below the handler choice (URL, key,
+ * posting codes, receipt codes, payment-method codes, bank details) is saved for this location only;
+ * secrets are stored encrypted server-side.
  */
 export function SettingsFinanceHandler({
   orgContextHeaders,
@@ -39,15 +46,30 @@ export function SettingsFinanceHandler({
   const [handledBy, setHandledBy] = useState<FinanceHandledBy>(settings.handledBy)
   const [url, setUrl] = useState(settings.url)
   const [apiKey, setApiKey] = useState('')
+  // Editable copy of every group value (posting, receipt, payment methods, bank details, tls).
+  const [profile, setProfile] = useState<FinanceProfile>(settings.profile)
   const [loadedKey, setLoadedKey] = useState('')
 
   // Reload local form state when the API payload changes (location switch / save).
-  const sourceKey = `${settings.handledBy}|${settings.url}|${settings.apiKeyPreview}|${settings.ready}`
+  const sourceKey = JSON.stringify([
+    settings.handledBy,
+    settings.url,
+    settings.apiKeyPreview,
+    settings.ready,
+    settings.certPasswordConfigured,
+    settings.profile,
+  ])
   if (loadedKey !== sourceKey && !query.isLoading) {
     setLoadedKey(sourceKey)
     setHandledBy(settings.handledBy)
     setUrl(settings.url)
     setApiKey('')
+    setProfile(settings.profile)
+  }
+
+  // Change one input: copy the profile and replace just that group field.
+  const setProfileField = (group: FinanceGroupKey, field: string, value: string) => {
+    setProfile((current) => ({ ...current, [group]: { ...current[group], [field]: value } }))
   }
 
   const save = UseApiMutation<SubmitResponse, FinanceHandlerPayload>({
@@ -127,11 +149,7 @@ export function SettingsFinanceHandler({
                   onChange={(event) => setUrl(event.target.value)}
                   placeholder="https://finance.example.com/api"
                 />
-                {settings.urlFallback ? (
-                  <p className="text-xs text-muted-foreground">
-                    No URL saved for this location yet; the platform default is used until you save one.
-                  </p>
-                ) : null}
+
               </label>
 
               <label className="block space-y-1.5">
@@ -149,7 +167,7 @@ export function SettingsFinanceHandler({
                 <p className="text-xs text-muted-foreground">
                   {settings.apiKeyConfigured
                     ? `Saved key: ${settings.apiKeyPreview}.`
-                    : 'No key saved for this location; the platform default is used until you save one.'}
+                    : 'No key saved for this location yet.'}
                 </p>
               </label>
 
@@ -176,6 +194,16 @@ export function SettingsFinanceHandler({
                   </Button>
                 ) : null}
               </div>
+
+              {FINANCE_GROUPS.map((group) => (
+                <ProfileGroupCard
+                  key={group.key}
+                  group={group}
+                  values={profile[group.key]}
+                  certPasswordConfigured={settings.certPasswordConfigured}
+                  onChange={(field, value) => setProfileField(group.key, field, value)}
+                />
+              ))}
             </div>
           ) : null}
 
@@ -184,7 +212,7 @@ export function SettingsFinanceHandler({
               type="button"
               className="rounded-full bg-[#C20C0C] hover:bg-[#a40a0a]"
               disabled={save.isPending}
-              onClick={() => save.mutate(buildFinanceHandlerPayload(handledBy, url, apiKey))}
+              onClick={() => save.mutate(buildFinanceHandlerPayload(handledBy, url, apiKey, profile))}
             >
               <CheckCircle2 className="size-4" />
               Save handler
@@ -200,17 +228,72 @@ function StatusBadge({ settings }: { settings: FinanceHandlerSettings }) {
   const ready = settings.handledBy === 'acentria_finance' && settings.ready
 
   return (
-    <p className="text-sm">
-      Status:{' '}
-      <span
-        className={cn(
-          'rounded-full px-2.5 py-0.5 text-xs font-semibold',
-          ready ? 'bg-emerald-100 text-emerald-800' : 'bg-muted text-muted-foreground',
-        )}
-      >
-        {ready ? 'Syncing' : 'Not active (save to enable)'}
-      </span>
-    </p>
+    <div className="space-y-2">
+      <p className="text-sm">
+        Status:{' '}
+        <span
+          className={cn(
+            'rounded-full px-2.5 py-0.5 text-xs font-semibold',
+            ready ? 'bg-emerald-100 text-emerald-800' : 'bg-muted text-muted-foreground',
+          )}
+        >
+          {ready ? 'Syncing' : 'Not active (save to enable)'}
+        </span>
+      </p>
+      {settings.missing.length > 0 ? (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+          <p className="font-semibold">Required before this location can sync:</p>
+          <ul className="mt-1 list-inside list-disc">
+            {settings.missing.map((path) => (
+              <li key={path}>{describeMissingField(path)}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** One card of inputs for a settings group (posting codes, receipts, payment methods, ...). */
+function ProfileGroupCard({
+  group,
+  values,
+  certPasswordConfigured,
+  onChange,
+}: {
+  group: FinanceGroupDef
+  values: Record<string, string>
+  certPasswordConfigured: boolean
+  onChange: (field: string, value: string) => void
+}) {
+  return (
+    <div className="space-y-3 rounded-2xl border border-border/60 bg-background p-4">
+      <div>
+        <h4 className="text-sm font-bold">{group.title}</h4>
+        <p className="mt-0.5 text-xs text-muted-foreground">{group.description}</p>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        {group.fields.map((field) => (
+          <label key={field.key} className="block space-y-1">
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {field.label}
+              {field.required ? <span className="text-[#C20C0C]"> *</span> : null}
+            </span>
+            <input
+              type={field.secret ? 'password' : 'text'}
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+              value={values[field.key] ?? ''}
+              onChange={(event) => onChange(field.key, event.target.value)}
+              placeholder={
+                field.secret && certPasswordConfigured ? 'Leave blank to keep the saved password' : field.placeholder
+              }
+              autoComplete="off"
+            />
+          </label>
+        ))}
+      </div>
+    </div>
   )
 }
 
