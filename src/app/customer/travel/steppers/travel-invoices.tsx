@@ -65,6 +65,8 @@ export const TravelInvoicesPage: React.FC<CustomerVerificationDetailsProps> = ({
   >({
     url: `purchase/travel/${purchaseSessionId}/invoice`,
     method: EMETHODS.POST,
+    // The summary cached before this POST has no invoice rows; drop it so the payment step refetches.
+    invalidateQueries: [`purchase/travel/${purchaseSessionId}/summary`],
     mutationOptions: {
       onSuccess: (data) => {
         goToNextStep?.()
