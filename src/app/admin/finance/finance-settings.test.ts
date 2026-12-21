@@ -73,7 +73,7 @@ describe('describeMissingField', () => {
     expect(describeMissingField('api_key')).toBe('API key')
     expect(describeMissingField('posting.branch')).toBe('Posting codes: Branch')
     expect(describeMissingField('receipt.bank_account')).toBe('Receipts: Bank account')
-    expect(describeMissingField('accounting.credit_channel_code')).toBe('Accounting codes: Credit: channel code')
+    expect(describeMissingField('accounting.channel_code')).toBe('Accounting codes: Channel code')
   })
 
   it('falls back to the raw path for unknown fields', () => {
@@ -110,5 +110,20 @@ describe('buildFinanceHandlerPayload', () => {
 
     profile.tls.cert_password = 'secret'
     expect(buildFinanceHandlerPayload('acentria_finance', '', '', profile).tls?.cert_password).toBe('secret')
+  })
+
+  it('reads the settings source and maps every field to its env variable', () => {
+    expect(normalizeFinanceHandlerSettings({ data: { source: 'env' } }).source).toBe('env')
+    expect(normalizeFinanceHandlerSettings({ data: {} }).source).toBe('backend')
+
+    const accounting = FINANCE_GROUPS.find((group) => group.key === 'accounting')
+    expect(accounting?.fields.find((field) => field.key === 'channel_code')?.envName).toBe('FINANCE_CHANNEL_CODE')
+    expect(accounting?.fields.map((field) => field.key)).toContain('credit_item_description')
+
+    const bank = FINANCE_GROUPS.find((group) => group.key === 'bank_details')
+    expect(bank?.fields.find((field) => field.key === 'branch')?.envName).toBe('FINANCE_CASH_BANK_BRANCH')
+
+    const missingEnvName = FINANCE_GROUPS.flatMap((group) => group.fields).filter((field) => !field.envName)
+    expect(missingEnvName).toEqual([])
   })
 })

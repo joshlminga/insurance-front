@@ -139,6 +139,16 @@ export function SettingsFinanceHandler({
             <div className="space-y-4 rounded-2xl border border-border/60 bg-muted/20 p-4">
               <StatusBadge settings={settings} />
 
+              {settings.source === 'env' ? (
+                <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-xs text-sky-900">
+                  <p className="font-semibold">FINANCE_USE_BACKEND=false</p>
+                  <p className="mt-1">
+                    The API is reading every Finance value from its .env file, so the values below are saved but ignored. Remove the
+                    variable (or set it to true) to use them.
+                  </p>
+                </div>
+              ) : null}
+
               <label className="block space-y-1.5">
                 <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Finance URL
@@ -280,6 +290,7 @@ function ProfileGroupCard({
               {field.label}
               {field.required ? <span className="text-[#C20C0C]"> *</span> : null}
             </span>
+            {field.envName ? <span className="block font-mono text-[10px] text-muted-foreground">{field.envName}</span> : null}
             <input
               type={field.secret ? 'password' : 'text'}
               className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
