@@ -73,6 +73,7 @@ describe('describeMissingField', () => {
     expect(describeMissingField('api_key')).toBe('API key')
     expect(describeMissingField('posting.branch')).toBe('Posting codes: Branch')
     expect(describeMissingField('receipt.bank_account')).toBe('Receipts: Bank account')
+    expect(describeMissingField('accounting.credit_channel_code')).toBe('Accounting codes: Credit: channel code')
   })
 
   it('falls back to the raw path for unknown fields', () => {

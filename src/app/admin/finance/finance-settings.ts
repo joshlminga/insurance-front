@@ -8,7 +8,7 @@ export const FINANCE_ORG_STORAGE_KEY = 'finance-org-location'
 export type FinanceHandledBy = 'acensure' | 'acentria_finance'
 
 /** The editable groups of a location's Finance profile (same names the API uses). */
-export type FinanceGroupKey = 'posting' | 'receipt' | 'payment_methods' | 'bank_details' | 'tls'
+export type FinanceGroupKey = 'posting' | 'accounting' | 'receipt' | 'payment_methods' | 'bank_details' | 'tls'
 
 /** One input in a group form. `required` fields must be saved before the location can sync. */
 export type FinanceFieldDef = {
@@ -43,6 +43,21 @@ export const FINANCE_GROUPS: FinanceGroupDef[] = [
       { key: 'currency_rate', label: 'Currency rate', placeholder: '1', required: true },
       { key: 'invoice_type', label: 'Invoice type', placeholder: 'POL', required: true },
       { key: 'created_by', label: 'Created by', placeholder: 'accensure-service', required: true },
+    ],
+  },
+  {
+    key: 'accounting',
+    title: 'Accounting codes',
+    description:
+      'Type of business, transaction type and channel code sent on debit notes (receivable, from the insured) and credit notes (payable, to the insurer). Channel code is also the partner channel type.',
+    fields: [
+      { key: 'debit_type_of_bus', label: 'Debit: type of business', placeholder: 'DRC', required: true },
+      { key: 'debit_transaction_type', label: 'Debit: transaction type', placeholder: 'DRN', required: true },
+      { key: 'debit_channel_code', label: 'Debit: channel code', placeholder: 'INSURED', required: true },
+      { key: 'credit_type_of_bus', label: 'Credit: type of business', placeholder: 'DRC', required: true },
+      { key: 'credit_transaction_type', label: 'Credit: transaction type', placeholder: 'CRN', required: true },
+      { key: 'credit_channel_code', label: 'Credit: channel code', placeholder: 'INSCO', required: true },
+      { key: 'partner_number', label: 'Preview partner number (optional)', placeholder: 'ACE0000001' },
     ],
   },
   {
